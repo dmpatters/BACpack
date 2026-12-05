@@ -18,8 +18,15 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# What the build reads: the sources, the page it copies, the build and
+# TypeScript settings, and package.json (no lockfile, so a pin changes the bundle).
 SHIPPED = [
     "frontend/src",
+    "frontend/index.html",
+    "frontend/public",
+    "frontend/vite.config.ts",
+    "frontend/package.json",
+    "frontend/tsconfig*.json",
     ":(exclude,glob)**/*.test.ts",
     ":(exclude,glob)**/*.test.tsx",
     ":(exclude,glob)**/setupTests.ts",
@@ -165,6 +172,22 @@ def test_frontend_without_any_spa_fails(repo):
 def test_tests_and_setup_changes_need_no_rebuild(repo, name):
     _commit(repo, {APP: "1", INDEX: "a"})
     _commit(repo, {name: "t"})
+    assert stale_spa(repo) is None
+
+
+@pytest.mark.parametrize("name", [
+    "frontend/index.html", "frontend/vite.config.ts", "frontend/package.json",
+    "frontend/tsconfig.app.json", "frontend/tsconfig.json", "frontend/public/favicon.svg",
+])
+def test_a_build_input_after_the_spa_fails(repo, name):
+    _commit(repo, {APP: "1", INDEX: "a", name: "1"})
+    _commit(repo, {name: "2"})
+    assert "rebuild" in (stale_spa(repo) or "")
+
+
+def test_the_frontend_readme_needs_no_rebuild(repo):
+    _commit(repo, {APP: "1", INDEX: "a"})
+    _commit(repo, {"frontend/README.md": "t"})
     assert stale_spa(repo) is None
 
 

@@ -7,6 +7,7 @@ import Security from "./Security";
 import { apiKeysApi, loginSettingsApi } from "../api/endpoints";
 import { UnsavedChangesProvider } from "../components/UnsavedChanges";
 import { inSettingsColumn } from "../testing/columns";
+import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({
   loginSettingsApi: { get: vi.fn(), update: vi.fn(), enable: vi.fn(), disable: vi.fn() },
@@ -41,6 +42,13 @@ describe("Security page", () => {
       expect(inSettingsColumn(await screen.findByRole("group", { name }))).toBe(true);
     }
     expect(inSettingsColumn(screen.getByRole("heading", { name: "Security" }))).toBe(false);
+  });
+
+  it("names every control, the password fields included", async () => {
+    renderPage();
+    await screen.findByRole("group", { name: "Password" });
+    expect(document.body.querySelectorAll('input[type="password"]').length).toBeGreaterThanOrEqual(3);
+    expectNamedControls(document.body);
   });
 
   it("keeps the API keys table at full width, outside the settings column", async () => {
@@ -175,6 +183,23 @@ describe("Security page", () => {
     await user.type(within(group).getByLabelText("Username"), "owner");
     await user.click(within(group).getByRole("button", { name: "Save username" }));
     expect(loginSettingsApi.update).toHaveBeenCalledWith({ username: "owner" });
+  });
+
+  it("saves a name typed with a trailing space as trimmed, and is then clean", async () => {
+    vi.mocked(loginSettingsApi.update).mockImplementation(async () => {
+      vi.mocked(loginSettingsApi.get).mockResolvedValue({ mode: "login", username: "owner" });
+      return { mode: "login", username: "owner" };
+    });
+    const user = renderPage();
+    const group = await screen.findByRole("group", { name: "Username" });
+    const field = within(group).getByLabelText("Username");
+    await user.clear(field);
+    await user.type(field, "owner ");
+    await user.click(within(group).getByRole("button", { name: "Save username" }));
+    expect(loginSettingsApi.update).toHaveBeenCalledWith({ username: "owner" });
+    expect(await within(group).findByText("Saved.")).toBeInTheDocument();
+    expect(field).toHaveValue("owner");
+    expect(within(group).getByRole("button", { name: "Save username" })).toBeDisabled();
   });
 
   it("needs the password to switch to none", async () => {

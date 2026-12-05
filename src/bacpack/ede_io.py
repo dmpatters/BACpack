@@ -8,6 +8,7 @@ with a note on the file, and the planner (ede_plan) takes it from there.
 from __future__ import annotations
 
 import csv
+import io
 import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -123,6 +124,13 @@ def _normalise(title: str) -> str:
     return "".join(ch for ch in title.lower() if ch not in " .-_﻿")
 
 
+def _lines(text: str) -> List[str]:
+    """The file's lines, ended only at \\r, \\n or \\r\\n as the csv module ends
+    records. str.splitlines also breaks at form feed, U+2028 and others, which
+    an unquoted description pasted from a document can hold."""
+    return io.StringIO(text, newline="").readlines()
+
+
 def _title_line(lines: List[str]) -> Optional[Tuple[int, str, List[str]]]:
     """(index, delimiter, titles) of the `keyname` line, or None."""
     for index, line in enumerate(lines[:_TITLE_LINE_WINDOW]):
@@ -146,7 +154,7 @@ def _title_line(lines: List[str]) -> Optional[Tuple[int, str, List[str]]]:
 def looks_like_ede(data: bytes) -> bool:
     try:
         text, _ = _decode(data)
-        return _title_line(text.splitlines(keepends=True)) is not None
+        return _title_line(_lines(text)) is not None
     except EdeError:
         return True  # a title line, just a broken one: the EDE reader says why
     except Exception:  # a probe on arbitrary bytes: any failure means "not EDE"
@@ -181,7 +189,7 @@ def read_state_texts(data: bytes) -> StateTextTable:
     text, notes = _decode(data)
     table = StateTextTable()
     table.notes = [f"the state-texts file {note[len('the file '):]}" for note in notes]
-    lines = [line for line in text.splitlines(keepends=True) if line.strip() and not line.lstrip().startswith("#")]
+    lines = [line for line in _lines(text) if line.strip() and not line.lstrip().startswith("#")]
     if not lines:
         return table
     delimiter = ";" if ";" in lines[0] else ","
@@ -332,7 +340,7 @@ def _read_row(cells: List[str], columns: Dict[str, int], row_number: int, notes:
 
 def read_ede(data: bytes) -> EdeFile:
     text, notes = _decode(data)
-    lines = text.splitlines(keepends=True)
+    lines = _lines(text)
     found = _title_line(lines)
     if found is None:
         raise EdeError(

@@ -426,10 +426,13 @@ def test_init_db_fresh_database_skips_migrations_and_stamps_latest_version(tmp_p
     # version-stamping path -- against real shipped code (MIGRATIONS empty
     # today), get_schema_version()==len(MIGRATIONS) would trivially hold as
     # 0==0 even with no implementation at all, which wouldn't prove anything.
-    monkeypatch.setattr(migrations, "MIGRATIONS", [lambda connection: None])
+    ran = []
+    monkeypatch.setattr(migrations, "MIGRATIONS", [lambda connection: ran.append("main")])
     engine = make_engine(tmp_path / "fresh.db")
 
     init_db(engine)
+
+    assert ran == []
 
     with engine.connect() as connection:
         assert migrations.get_schema_version(connection) == 1
@@ -1208,13 +1211,17 @@ def test_add_missing_columns_only_touches_its_own_schema(tmp_path):
 
 
 def test_init_db_stamps_both_files_on_a_fresh_install(tmp_path, monkeypatch):
+    ran = []
     monkeypatch.setattr(
-        migrations, "HISTORY_MIGRATIONS", [lambda connection: None, lambda connection: None]
+        migrations, "HISTORY_MIGRATIONS",
+        [lambda connection: ran.append("history"), lambda connection: ran.append("history")],
     )
+    monkeypatch.setattr(migrations, "MIGRATIONS", [lambda connection: ran.append("main")])
     engine = make_engine(tmp_path / "fresh.db")
     init_db(engine)
+    assert ran == []
     with engine.connect() as connection:
-        assert migrations.get_schema_version(connection, "main") == len(migrations.MIGRATIONS)
+        assert migrations.get_schema_version(connection, "main") == 1
         assert migrations.get_schema_version(connection, "history") == 2
 
 
@@ -1403,7 +1410,9 @@ def test_tail_migration_adds_and_fills_the_columns(tmp_path):
     with engine.begin() as connection:
         for column in tail_columns:
             drop_column(connection, "trend_state", column, "history")
-        migrations.set_schema_version(connection, len(migrations.HISTORY_MIGRATIONS) - 1, "history")
+        migrations.set_schema_version(
+            connection, migrations.HISTORY_MIGRATIONS.index(migrations._add_and_fill_trend_tails), "history"
+        )
         start = dt.datetime(2026, 1, 1, 10, 0, 0)
         back = start - dt.timedelta(hours=2)
         stamps = {
@@ -1820,13 +1829,17 @@ def test_the_widen_migration_is_registered_and_rerunnable(tmp_path):
 def test_the_widen_migration_stays_instant_on_a_big_table(tmp_path):
     import time
 
-    rows = [(i, "analog-value", None) for i in range(1, 20001)]
+    # Other types' rows hold JSON that parses into an all-day window: a
+    # migration that read them would change them.
+    listed = [_entry("00:00", "23:59")]
+    rows = [(i, "analog-value", listed) for i in range(1, 20001)]
     rows += [(30000 + i, "notification-class", [_entry("00:00", "23:59")]) for i in range(3)]
     engine = _nc_db(tmp_path, rows)
     started = time.perf_counter()
     result = _widen(engine)
     assert time.perf_counter() - started < 2
     assert all(result[30000 + i][0]["to_time"] == "23:59:59.99" for i in range(3))
+    assert all(result[i] == listed for i in (1, 10000, 20000))
 
 
 def test_an_old_database_without_the_recipient_column_is_a_no_op(tmp_path):
@@ -1877,8 +1890,8 @@ def test_the_clear_migration_works_without_the_reporting_column(tmp_path):
 
 
 def test_the_clear_migration_is_registered_after_the_widen_migration():
-    assert migrations.MIGRATIONS[-1] is migrations._clear_trended_on_notification_classes
-    assert migrations.MIGRATIONS[-2] is migrations._widen_all_day_recipient_windows
+    clear = migrations.MIGRATIONS.index(migrations._clear_trended_on_notification_classes)
+    assert clear > migrations.MIGRATIONS.index(migrations._widen_all_day_recipient_windows)
 
 
 def test_a_database_with_a_trended_notification_class_opens_and_builds_after_the_migration(tmp_path):
@@ -1897,7 +1910,9 @@ def test_a_database_with_a_trended_notification_class_opens_and_builds_after_the
         ))
         session.commit()
     with engine.begin() as connection:
-        migrations.set_schema_version(connection, len(migrations.MIGRATIONS) - 1)
+        migrations.set_schema_version(
+            connection, migrations.MIGRATIONS.index(migrations._clear_trended_on_notification_classes)
+        )
     init_db(engine)
     with make_session_factory(engine)() as session:
         device = session.get(Device, 1)

@@ -3,6 +3,7 @@ import type { BacnetObjectDTO } from "../api/types";
 import {
   addState,
   deleteState,
+  editedStateProblem,
   moveState,
   presetStates,
   referenceText,
@@ -98,6 +99,19 @@ describe("stateProblems", () => {
 
   it("is quiet for good names", () => {
     expect(stateProblems(["Off", "On"])).toEqual({ message: null, rows: new Map() });
+  });
+});
+
+describe("editedStateProblem", () => {
+  it("lets a stored list through as it came, and holds an edited one to the rule", () => {
+    const stored = ["Off", "", "Auto", "Auto"];
+    expect(editedStateProblem(stored, stored)).toBeNull();
+    expect(editedStateProblem(["Off!", "", "Auto", "Auto"], stored)).toBe("State 2 needs a name.");
+    expect(editedStateProblem(["Off", "On"], stored)).toBeNull();
+  });
+
+  it("still asks for a state when there are none", () => {
+    expect(editedStateProblem([], [])).toBe("Add at least one state.");
   });
 });
 

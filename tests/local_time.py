@@ -3,6 +3,17 @@ import time
 import pytest
 
 
+def unambiguous(moment: float, localtime=time.localtime, mktime=time.mktime) -> bool:
+    """True when the wall time at `moment` names that one instant. mktime
+    giving `moment` back is not enough: in the repeated fall-back hour it picks
+    the first copy, so that copy passes. The wall time an hour either side
+    differs from this one only when the hour is not repeated."""
+    wall = localtime(moment)
+    if abs(mktime(wall[:8] + (-1,)) - moment) >= 1:
+        return False
+    return all(localtime(moment + shift)[:6] != wall[:6] for shift in (3600, -3600))
+
+
 def local_target(seconds: float) -> tuple[time.struct_time, float]:
     """A local wall-clock time about `seconds` from now, and its real distance
     from now.
@@ -14,9 +25,8 @@ def local_target(seconds: float) -> tuple[time.struct_time, float]:
     """
     now = time.time()
     for delta in (seconds, -seconds):
-        target = time.localtime(now + delta)
-        if abs(time.mktime(target[:8] + (-1,)) - (now + delta)) < 1:
-            return target, delta
+        if unambiguous(now + delta):
+            return time.localtime(now + delta), delta
     raise AssertionError(f"no unambiguous local time {seconds} s either side of now")
 
 

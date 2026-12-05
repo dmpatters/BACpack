@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { authApi } from "../api/endpoints";
+import { ApiError } from "../api/http";
 import Button from "../components/Button";
 import Callout from "../components/Callout";
 import { CheckField, Field, Form, FormActions, Segmented, SettingsColumn, useFieldProblem } from "../components/Form";
@@ -23,13 +24,20 @@ export default function Setup() {
   const [confirmed, setConfirmed] = useState(false);
 
   const done = () => queryClient.invalidateQueries({ queryKey: AUTH_STATE_KEY });
+  // Someone else finished setup first: a 409 (a mode was chosen) or a 401
+  // (they chose a login). Reading the state again shows the screen that applies.
+  const refused = (err: unknown) => {
+    if (err instanceof ApiError && (err.status === 409 || err.status === 401)) done();
+  };
   const createLogin = useMutation({
     mutationFn: () => authApi.setup({ mode: "login", username: username.trim(), password }),
     onSuccess: done,
+    onError: refused,
   });
   const runWithout = useMutation({
     mutationFn: () => authApi.setup({ mode: "none", confirm: true }),
     onSuccess: done,
+    onError: refused,
   });
 
   const submit = useFieldProblem([

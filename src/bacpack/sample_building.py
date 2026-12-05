@@ -9,10 +9,9 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import List, Optional
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import free_port
+from . import free_port, object_config
 from .config_io import ParsedConfig, create_devices, parse_config_document
 from .config_schemas import ConfigImportError
 from .db import lock_both_files
@@ -68,7 +67,7 @@ def _clash(session: Session, rows: List[dict]) -> Optional[str]:
         if session.get(Device, row["id"]) is not None:
             return f"{device_ref(row['id'], row['name'])} already exists on this server; {_DELETE_FIRST}"
     for row in rows:
-        if session.scalar(select(Device.id).where(Device.name == row["name"]).limit(1)) is not None:
+        if object_config.find_device_name_clash(session, row["name"]) is not None:
             return f"a device named {quote(row['name'])} already exists on this server; {_DELETE_FIRST}"
     return None
 

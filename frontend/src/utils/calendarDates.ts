@@ -96,10 +96,24 @@ export function entryMatches(entry: CalendarEntry, d: DateParts): boolean {
 // Eight years always reach the next February 29.
 const HORIZON_DAYS = 366 * 8;
 
+// Where the scan starts: an entry with its own year, or a range, can begin
+// past the horizon, so its scan starts where it begins.
+function scanStart(entry: CalendarEntry, from: DateParts): DateParts {
+  let begins: DateParts | null = null;
+  if (entry.kind === "date") {
+    const year = component(entry.year);
+    if (typeof year === "number") begins = { year, month: 1, day: 1 };
+  } else if (entry.kind === "date-range") {
+    begins = parseIso(entry.start);
+  }
+  return begins !== null && toUtc(begins) > toUtc(from) ? begins : from;
+}
+
 export function nextMatches(entry: CalendarEntry, from: DateParts, count = 3): string[] {
   const found: string[] = [];
+  const start = scanStart(entry, from);
   for (let i = 0; i < HORIZON_DAYS && found.length < count; i++) {
-    const d = addDays(from, i);
+    const d = addDays(start, i);
     if (entryMatches(entry, d)) found.push(isoDate(d));
   }
   return found;

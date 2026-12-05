@@ -19,7 +19,10 @@ def test_login_state_is_not_in_a_config_export(web_client):
     enable_login(web_client, "PLANT-owner")
     session_cookie(web_client)
     web_client.post("/api/settings/api-keys", json={"name": "PLANT-keyname", "current_password": LOGIN_PASSWORD})
-    exported = web_client.get("/api/config/export").text.lower()
+    response = web_client.get("/api/config/export")
+    assert response.status_code == 200, response.text
+    assert "devices" in response.json()
+    exported = response.text.lower()
     for needle in ("login", "plant-owner", "plant-keyname", "api_key", "session", "bpk_"):
         assert needle not in exported, needle
 
@@ -50,12 +53,31 @@ def test_diagnostics_download_leaves_out_credentials_and_keys(web_client):
     import io
     import zipfile
 
+    from bacpack.models import Device
+    from tests.web._helpers import _create_device
+
     enable_login(web_client, "PLANT-owner")
     session_cookie(web_client)
     key = web_client.post("/api/settings/api-keys", json={"name": "k", "current_password": LOGIN_PASSWORD}).json()["key"]
+    _create_device(web_client)
+    r = web_client.put("/api/devices/599001", json={"bacnet_password": "PLANT-bacnet-pw"})
+    assert r.status_code == 200, r.text
+    with web_client.app.state.session_factory() as session:
+        stored = [
+            session.get(ServerSettings, 1).login_password_hash,
+            session.get(Device, 599001).bacnet_password_hash,
+            session.query(ApiKey).one().key_hash,
+            session.query(WebSession).one().token_hash,
+        ]
+    to_find = [key, LOGIN_PASSWORD, "PLANT-bacnet-pw"]
+    for value in stored:
+        assert value
+        to_find += [value, *value.split("$")]
     r = web_client.get("/api/diagnostics/download?real_values=true")
     assert r.status_code == 200, r.text
     with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
-        text = "\n".join(archive.read(name).decode() for name in archive.namelist())
-    assert key not in text and LOGIN_PASSWORD not in text
-    assert "scrypt" not in text and "password_hash" not in text
+        assert archive.namelist()
+        for name in archive.namelist():
+            text = archive.read(name).decode()
+            for secret in to_find:
+                assert secret not in text, (name, secret[:6])

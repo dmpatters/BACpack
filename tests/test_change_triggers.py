@@ -22,6 +22,7 @@ from bacpack.models import (
     DeviceLink,
     DeviceRuntime,
     ObjectRuntime,
+    get_or_create_settings,
 )
 from bacpack.simulation_runner import SimulationRunner
 from tests.sqlite_compat import drop_column
@@ -423,6 +424,10 @@ def test_every_table_a_runner_loads_has_a_trigger(session_factory):
     with session_factory() as session:
         session.add(_read_mapping(connector_id, object_id))
         session.add(_write_mapping(connector_id, object_id))
+        # A BBMD with no bind address of its own and a linked device: its
+        # network load reads the server default.
+        session.get(Device, 1).network_role = "bbmd"
+        session.add(DeviceLink(device_id=1, linked_device_id=2))
         session.commit()
     engine = session_factory.kw["bind"]
     triggered = {re.search(r"\bON main\.(\w+)", body).group(1) for body in migrations.TRIGGERS.values()}
@@ -435,8 +440,138 @@ def test_every_table_a_runner_loads_has_a_trigger(session_factory):
     reloader.session_factory, reloader.device_id = session_factory, 1
     read |= _tables_read(engine, reloader._load)
 
-    assert {"connectors", "bacnet_objects"} <= read  # the capture works
+    assert {"connectors", "bacnet_objects", "server_settings", "device_links"} <= read  # the capture works
     assert read - triggered - _DEVICE_WRITTEN == set()
+
+
+# Device columns a running device does not read as config: the row's key,
+# its creation stamp and what the device itself writes or answers from.
+_DEVICE_COLUMNS_WITHOUT_TRIGGER = {
+    "id",
+    "created_at",
+    "dcc_state",
+    "clock_offset_seconds",
+    "database_revision",
+    "last_restore_time",
+    "bacnet_password_hash",
+}
+
+
+def test_every_device_column_a_runner_reads_is_in_the_device_trigger():
+    """A new devices column is config a running device may read, so it joins
+    the UPDATE OF list, or is named above as one the device never reads."""
+    body = migrations.TRIGGERS["bacpack_devices_update"]
+    listed = {name.strip() for name in re.search(r"UPDATE OF ([\w, ]+) ON main\.devices", body).group(1).split(",")}
+    columns = {column.name for column in Device.__table__.columns}
+
+    assert columns - listed - _DEVICE_COLUMNS_WITHOUT_TRIGGER == set()
+    assert listed <= columns
+
+
+def _set_server_bind(session_factory, bind):
+    with session_factory() as session:
+        get_or_create_settings(session).bind_address = bind
+        session.commit()
+
+
+def test_a_server_default_bind_change_bumps_the_bbmds_it_reaches(session_factory):
+    # 1: a BBMD with no bind of its own; 2: a BBMD that links device 3; 3: a plain device; 4: a plain device.
+    with session_factory() as session:
+        session.add_all(
+            [
+                Device(id=1, name="A", network_role="bbmd"),
+                Device(id=2, name="B", network_role="bbmd", bind_address="192.168.1.9/24:47811"),
+                Device(id=3, name="C"),
+                Device(id=4, name="D"),
+            ]
+        )
+        session.commit()
+    _link(session_factory, 2, 3)
+    start = tuple(_seq(session_factory, device_id) for device_id in (1, 2, 3, 4))
+    start_config = tuple(_config_seq(session_factory, device_id) for device_id in (1, 2, 3, 4))
+
+    _set_server_bind(session_factory, "192.168.1.5/24")
+
+    assert tuple(_seq(session_factory, device_id) for device_id in (1, 2, 3, 4)) == (
+        start[0] + 1, start[1] + 1, start[2], start[3]
+    )
+    assert tuple(_config_seq(session_factory, device_id) for device_id in (1, 2, 3, 4)) == (
+        start_config[0] + 1, start_config[1] + 1, start_config[2], start_config[3]
+    )
+
+
+def test_a_write_that_leaves_the_server_default_bind_as_it_was_bumps_nothing(session_factory):
+    with session_factory() as session:
+        session.add(Device(id=1, name="A", network_role="bbmd"))
+        session.commit()
+    _set_server_bind(session_factory, "192.168.1.5/24")
+    start, start_config = _seq(session_factory, 1), _config_seq(session_factory, 1)
+    engine = session_factory.kw["bind"]
+    with engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE main.server_settings SET bind_address = bind_address")
+    _set_server_bind(session_factory, "192.168.1.5/24")
+    assert (_seq(session_factory, 1), _config_seq(session_factory, 1)) == (start, start_config)
+    _set_server_bind(session_factory, None)  # a real change, to NULL, still counts
+    assert _seq(session_factory, 1) == start + 1
+
+
+# Server settings columns a runner's load may read without a trigger on them:
+# none today. A column a runner reads joins the trigger's UPDATE OF list.
+_SERVER_SETTINGS_READ_WITHOUT_TRIGGER: set[str] = set()
+
+
+def test_every_server_settings_column_a_runner_reads_is_in_the_trigger(session_factory):
+    from bacpack.live_config import ObjectReloader
+    from bacpack.models import ServerSettings
+
+    _two_devices(session_factory)
+    object_id = _object(session_factory, simulation=_SQUARE)
+    connector_id = _connector(session_factory)
+    with session_factory() as session:
+        session.add(_read_mapping(connector_id, object_id))
+        session.add(_write_mapping(connector_id, object_id))
+        session.get(Device, 1).network_role = "bbmd"
+        session.add(DeviceLink(device_id=1, linked_device_id=2))
+        session.commit()
+    reloader = ObjectReloader.__new__(ObjectReloader)
+    reloader.session_factory, reloader.device_id = session_factory, 1
+    loads = [
+        BacnetConnectorRunner(session_factory, None, 1, client=None)._load,
+        SimulationRunner(session_factory, None, 1)._load,
+        reloader._load,
+    ]
+    columns = {column.name for column in ServerSettings.__table__.columns}
+    read: set[str] = set()
+    original = ServerSettings.__getattribute__
+
+    def recording(self, name):
+        if name in columns:
+            read.add(name)
+        return original(self, name)
+
+    ServerSettings.__getattribute__ = recording  # type: ignore[method-assign]
+    try:
+        for load in loads:
+            load()
+    finally:
+        del ServerSettings.__getattribute__
+
+    body = migrations.TRIGGERS["bacpack_server_settings_bind"]
+    listed = {n.strip() for n in re.search(r"UPDATE OF ([\w, ]+) ON main\.server_settings", body).group(1).split(",")}
+    assert "bind_address" in read  # the capture works
+    assert read - listed - _SERVER_SETTINGS_READ_WITHOUT_TRIGGER == set()
+    assert listed <= columns
+
+
+def test_a_server_settings_change_other_than_the_bind_address_bumps_nothing(session_factory):
+    with session_factory() as session:
+        session.add(Device(id=1, name="A", network_role="bbmd"))
+        session.commit()
+    start = _seq(session_factory, 1)
+    with session_factory() as session:
+        get_or_create_settings(session).log_retention_days = 3
+        session.commit()
+    assert _seq(session_factory, 1) == start
 
 
 def test_a_failed_ensure_triggers_keeps_the_previous_set(tmp_path, monkeypatch):

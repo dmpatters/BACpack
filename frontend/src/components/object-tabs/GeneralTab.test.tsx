@@ -172,6 +172,29 @@ describe("GeneralTab", () => {
       description: "Simulated analog input (moved)",
     });
   });
+  // Clones, imports, the API and BACnet writes store such lists, as real
+  // controllers have them; only a list edited here must meet the rule.
+  it("saves an object whose stored states are blank or repeated, and blocks them once edited", async () => {
+    const user = userEvent.setup();
+    vi.mocked(objectsApi.update).mockResolvedValue(makeObj());
+    renderTab(makeObj({ object_type: "multi-state-value", state_text: ["Off", "", "Auto", "Auto"] }));
+
+    expect(screen.getByText(/Saved as it came/)).toHaveTextContent("State 2 needs a name.");
+    expect(screen.getByLabelText("Name of state 2")).not.toHaveAttribute("aria-invalid");
+    await user.type(screen.getByLabelText(/description/i), " (cloned)");
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    expect(vi.mocked(objectsApi.update).mock.lastCall![2]).toEqual({
+      description: "Simulated analog input (cloned)",
+    });
+
+    vi.mocked(objectsApi.update).mockClear();
+    await user.type(screen.getByLabelText("Name of state 1"), "!");
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    expect(objectsApi.update).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Name of state 2")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(/Saved as it came/)).not.toBeInTheDocument();
+  });
+
   it("hides 'Saved' again once the form is edited after a save", async () => {
     vi.mocked(objectsApi.update).mockResolvedValue({} as never);
     const user = userEvent.setup();
@@ -281,9 +304,12 @@ describe("GeneralTab states", () => {
     expect(vi.mocked(objectsApi.update).mock.calls[0][2]).toEqual({ state_text: ["Off", "Low", "High", "Auto"] });
   });
 
-  it("won't save names a client wrote blank or repeated, and says why", async () => {
+  it("won't save a list edited to blank or repeated names, and says why", async () => {
     const user = userEvent.setup();
-    renderTab(msv({ state_text: ["Off", "", "Off"], relinquish_default: null }));
+    renderTab(msv({ relinquish_default: null }));
+    await user.clear(screen.getByLabelText("Name of state 2"));
+    await user.clear(screen.getByLabelText("Name of state 3"));
+    await user.type(screen.getByLabelText("Name of state 3"), "Off");
     expect(screen.getByLabelText("Name of state 2")).toHaveAccessibleDescription("State 2 needs a name.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByText("Can't save:").closest(".bp-error")).toHaveTextContent("Can't save: State 2 needs a name.");
@@ -292,7 +318,8 @@ describe("GeneralTab states", () => {
 
   it("drops the Can't save message once the problem is fixed", async () => {
     const user = userEvent.setup();
-    renderTab(msv({ state_text: ["Off", "", "High"], relinquish_default: null }));
+    renderTab(msv({ relinquish_default: null }));
+    await user.clear(screen.getByLabelText("Name of state 2"));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByText("Can't save:")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Name of state 2"), "Low");

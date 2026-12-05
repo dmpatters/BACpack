@@ -18,7 +18,7 @@ from typing import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bacpack_version, config_io, timeutil
+from . import bacpack_version, config_io, history_writer, timeutil
 from .diagnostics_standins import StandIns, mask_config_urls, standin_config
 from .lifecycle import service_mode
 from .models import Connector, Device, LogEntry, ServerSettings, TrafficLogEntry
@@ -156,4 +156,11 @@ def build_diagnostics(
         archive.writestr("config.json", _dump(config))
         archive.writestr("logs.json", _dump(logs))
         archive.writestr("traffic.json", _dump(traffic))
+        # Log and traffic rows a process couldn't save, reported outside the database.
+        for path in history_writer.report_paths(data_dir):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            archive.writestr(path.name, "".join(scan(line) + "\n" for line in text.splitlines()))
     return buffer.getvalue()

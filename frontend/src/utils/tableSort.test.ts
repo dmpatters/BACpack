@@ -25,6 +25,16 @@ describe("sortRows", () => {
   });
 });
 
+describe("sortRows with numbers across digit counts and signs", () => {
+  const values = [10, -5, 2, -10, 1.5, 0].map((n) => ({ n }));
+  const byN = { n: (r: { n: number }) => r.n };
+
+  it("compares them as numbers, not as text", () => {
+    expect(sortRows(values, { key: "n", dir: "ascending" }, byN).map((r) => r.n)).toEqual([-10, -5, 0, 1.5, 2, 10]);
+    expect(sortRows(values, { key: "n", dir: "descending" }, byN).map((r) => r.n)).toEqual([10, 2, 1.5, 0, -5, -10]);
+  });
+});
+
 describe("useSort", () => {
   it("sorts ascending on first use of a column and flips after", () => {
     const { result } = renderHook(() => useSort<"name" | "n">());

@@ -104,3 +104,34 @@ async def test_run_in_order_keeps_order():
     )
 
     assert done == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_save_still_holds_off_the_next_one():
+    # Cancelling the caller (at shutdown) leaves the save running in its
+    # thread; the next save must not run beside it.
+    import threading
+
+    release = threading.Event()
+    events: list[str] = []
+
+    def slow() -> None:
+        events.append("slow start")
+        release.wait(5)
+        events.append("slow end")
+
+    def quick() -> None:
+        events.append("quick")
+
+    first = asyncio.ensure_future(config_save.run_in_order(slow))
+    while "slow start" not in events:
+        await asyncio.sleep(0.01)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.ensure_future(config_save.run_in_order(quick))
+    await asyncio.sleep(0.2)
+    assert events == ["slow start"]
+    release.set()
+    await second
+    assert events == ["slow start", "slow end", "quick"]

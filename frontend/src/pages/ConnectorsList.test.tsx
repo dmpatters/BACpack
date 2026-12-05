@@ -312,6 +312,9 @@ describe("ConnectorsList", () => {
     await user.click(await screen.findByRole("button", { name: "Add connector" }));
     await user.selectOptions(screen.getByLabelText("Auth"), "basic");
     expectNamedControls(container);
+    await user.selectOptions(screen.getByLabelText("Auth"), "bearer");
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    expectNamedControls(container);
   });
 
   it("shows no toolbar while the list is loading", async () => {

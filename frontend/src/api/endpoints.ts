@@ -1,4 +1,4 @@
-import { ApiError, api, formatErrorDetail } from "./http";
+import { ApiError, api, formatErrorDetail, reportAuthFailure } from "./http";
 import type {
   ApiKeyInfo,
   AuthState,
@@ -73,20 +73,57 @@ export class PlanChangedError extends ApiError {
 // Form fields sent beside the file; null and undefined ones are left out.
 type ImportFields = Record<string, File | string | null | undefined>;
 
+const FILE_LABELS: Record<string, string> = { file: "the file", state_texts: "the state texts file" };
+
+// A picked file was saved again on disk after it was picked. The browser then
+// refuses to upload or read it, and only picking it again gets the new content.
+// `fields` names the form fields whose file changed.
+export class FileChangedError extends Error {
+  readonly fields: string[];
+  constructor(fields: string[]) {
+    const which = fields.map((f) => FILE_LABELS[f] ?? f).join(" and ");
+    super(`${which} changed after it was picked. Pick it again.`);
+    this.name = "FileChangedError";
+    this.fields = fields;
+  }
+}
+
+function unreadable(file: File): Promise<boolean> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(false);
+    reader.onerror = () => resolve(true);
+    reader.readAsArrayBuffer(file.slice(0, 1));
+  });
+}
+
 async function postImport<T>(url: string, file: File, digestSent: boolean, fields: ImportFields = {}): Promise<T> {
   const form = new FormData();
   form.append("file", file);
   for (const [name, value] of Object.entries(fields)) {
     if (value !== null && value !== undefined) form.append(name, value);
   }
-  const res = await fetch(url, { method: "POST", body: form });
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", body: form });
+  } catch (err) {
+    // Chromium rejects the fetch with a bare "Failed to fetch" when a file
+    // changed on disk; reading the file tells that apart from a lost server.
+    const files = Object.entries({ ...fields, file }).filter((e): e is [string, File] => e[1] instanceof File);
+    const changed: string[] = [];
+    for (const [name, f] of files) if (await unreadable(f)) changed.push(name);
+    if (changed.length > 0) throw new FileChangedError(changed.sort());
+    throw err;
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as { detail?: unknown });
     const message = body.detail === undefined ? res.statusText : formatErrorDetail(body.detail);
+    const code = typeof body.detail === "string" ? body.detail : undefined;
+    reportAuthFailure(res.status, code);
     // An apply can be refused with 409 for other reasons too (a name clash
     // found after the flush); only the digest check says this.
     const planChanged = res.status === 409 && digestSent && message.includes("changed since the preview");
-    throw planChanged ? new PlanChangedError(message) : new ApiError(message, res.status);
+    throw planChanged ? new PlanChangedError(message) : new ApiError(message, res.status, code);
   }
   return res.json();
 }

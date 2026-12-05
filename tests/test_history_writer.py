@@ -231,6 +231,47 @@ def test_another_error_drops_the_batch_and_reports_once_on_stderr(writer, sessio
     assert _messages(session_factory) == ["written"]
 
 
+
+def _report_file(session_factory):
+    from bacpack import secrets_store
+
+    return secrets_store.data_dir_of(session_factory.kw["bind"]) / history_writer.REPORT_FILE
+
+
+def test_a_dropped_batch_is_reported_in_the_data_folder_too(session_factory, monkeypatch):
+    # A device process run by a service has the null device for stderr.
+    w = HistoryWriter(session_factory, device_id=7)
+    w.start()
+    try:
+        state = {"fail": 2}
+        real = w._write_batch
+
+        def boom(batch):
+            if state["fail"]:
+                state["fail"] -= 1
+                raise ValueError("boom")
+            real(batch)
+
+        monkeypatch.setattr(w, "_write_batch", boom)
+        for message in ("lost 1", "lost 2", "written"):
+            w.put(_log(message))
+            assert w.flush()
+    finally:
+        w.close()
+    lines = _report_file(session_factory).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert lines[0].endswith(" device 7: dropped a batch of log/traffic rows: ValueError: boom")
+
+
+def test_the_report_file_keeps_one_older_file(session_factory, monkeypatch):
+    path = _report_file(session_factory)
+    path.write_text("x" * history_writer.REPORT_MAX_BYTES, encoding="utf-8")
+    w = HistoryWriter(session_factory)
+    w._report(ValueError("full"))
+    assert path.with_name(history_writer.REPORT_FILE + ".1").stat().st_size == history_writer.REPORT_MAX_BYTES
+    assert path.read_text(encoding="utf-8").strip().endswith("web server: dropped a batch of log/traffic rows: ValueError: full")
+    assert history_writer.report_paths(path.parent) == [path.with_name(history_writer.REPORT_FILE + ".1"), path]
+
 def test_a_full_queue_drops_counts_and_reports(session_factory, monkeypatch):
     monkeypatch.setattr(history_writer, "MAX_QUEUED", 3)
     w = HistoryWriter(session_factory)

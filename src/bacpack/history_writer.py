@@ -4,7 +4,8 @@ never does database work on a device's event loop.
 Callers build a row and `put` it; the thread writes whatever is queued in one
 transaction on the history file. It never logs through the `bacpack` logger
 (that would queue a line about failing to write lines): its own failures go
-to stderr.
+to stderr and to REPORT_FILE in the data folder, which a device process run
+by a service still has (its stderr is the null device there).
 """
 from __future__ import annotations
 
@@ -14,12 +15,14 @@ import queue
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Optional, Union
 
 from sqlalchemy import insert, text
 from sqlalchemy.exc import OperationalError
 
-from . import timeutil
+from . import secrets_store, timeutil
+from .data_files import hand_to_owner, owner_for
 from .models import LogEntry, TrafficLogEntry
 
 BATCH_SIZE = 500
@@ -28,6 +31,39 @@ MAX_QUEUED = 10_000
 # STOP_GRACE_SECONDS.
 EXIT_FLUSH_SECONDS = 5.0
 LOCK_RETRY_SECONDS = 0.5
+REPORT_FILE = "history-writer-errors.log"
+# Past this the file moves to REPORT_FILE + ".1" (one older file kept).
+REPORT_MAX_BYTES = 64 * 1024
+
+
+def report_paths(data_dir: Path) -> list[Path]:
+    """The report files, older first; only the ones that exist."""
+    current = data_dir / REPORT_FILE
+    return [p for p in (current.with_name(REPORT_FILE + ".1"), current) if p.exists()]
+
+
+def _append_report(data_dir: Path, line: str) -> None:
+    """Appended and closed each time: device processes and the web process
+    share the file. A failure here has nowhere left to go, so it's dropped."""
+    path = data_dir / REPORT_FILE
+    try:
+        if path.exists() and path.stat().st_size >= REPORT_MAX_BYTES:
+            path.replace(path.with_name(REPORT_FILE + ".1"))
+        new = not path.exists()
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if new:
+            hand_to_owner(path, owner_for(data_dir))
+    except OSError:
+        pass
+
+
+def _data_dir_of(session_factory) -> Optional[Path]:
+    bind = getattr(session_factory, "kw", {}).get("bind")
+    try:
+        return secrets_store.data_dir_of(bind) if bind is not None else None
+    except RuntimeError:
+        return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -114,6 +150,7 @@ class HistoryWriter:
         self._dropped_logs = 0
         self._dropped_traffic = 0
         self._last_error: Optional[str] = None
+        self._data_dir = _data_dir_of(session_factory)
 
     @property
     def dropped(self) -> tuple[int, int]:
@@ -232,6 +269,11 @@ class HistoryWriter:
         if message != self._last_error:
             self._last_error = message
             print(f"bacpack history writer: dropped a batch of log/traffic rows: {message}", file=sys.stderr)
+            if self._data_dir is not None:
+                who = "web server" if self._device_id is None else f"device {self._device_id}"
+                _append_report(
+                    self._data_dir, f"{timeutil.iso_utc(timespec='seconds')} {who}: dropped a batch of log/traffic rows: {message}"
+                )
 
     def _write_batch(self, batch: list) -> None:
         logs = [

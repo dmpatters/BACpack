@@ -182,9 +182,26 @@ async def test_multistate_input_out_of_service_rejects_out_of_range_write(alarmi
     await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, 2))
     assert obj.presentValue == 2
 
-    with pytest.raises(PropertyError):
+    with pytest.raises(PropertyError) as exc:
         await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, bad))
+    assert exc.value.errorCode == "value-out-of-range"
     assert obj.presentValue == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alarming", [False, True])
+@pytest.mark.parametrize("value", [2, 0, 50])
+async def test_multistate_input_in_service_refuses_any_present_value_write(alarming, value):
+    extra = dict(alarming_enabled=True, notification_class_instance=1, alarm_values=[3]) if alarming else {}
+    obj = build_bacnet_object(
+        BacnetObject(object_type="multi-state-input", instance_number=1, name="MSI-1", state_text=["Off", "Low", "High"], **extra)
+    )
+    before = obj.presentValue
+
+    with pytest.raises(PropertyError) as exc:
+        await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, value))
+    assert exc.value.errorCode == "writeAccessDenied"
+    assert obj.presentValue == before
 
 
 # --- State_Text saves ---------------------------------------------------------

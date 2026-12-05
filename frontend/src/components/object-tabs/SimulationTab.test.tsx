@@ -253,9 +253,15 @@ describe("SimulationTab", () => {
       renderInTabs(makeObj({ simulation: FOLLOW }), "sim");
       await screen.findByText(/Zone temp now reads 21.4/);
       await advance(5000);
-      expect(await screen.findByText(/5 s ago \(stale\)/)).toBeInTheDocument();
+      // shouldAdvanceTime adds real elapsed time on top of the advanced time, so match the age by range.
+      const ageOf = (element: HTMLElement) => Number(/(\d+) s ago/.exec(element.textContent ?? "")?.[1]);
+      const before = ageOf(await screen.findByText(/\d+ s ago \(stale\)/));
+      expect(before).toBeGreaterThanOrEqual(5);
       await advance(2000);
-      expect(screen.getByText(/7 s ago \(stale\)/)).toBeInTheDocument();
+      const after = ageOf(screen.getByText(/\d+ s ago \(stale\)/));
+      expect(after).toBeGreaterThanOrEqual(before + 2);
+      // Loose on top for a loaded runner; an age that never updates still fails the lower bound.
+      expect(after).toBeLessThanOrEqual(before + 6);
     });
   });
 

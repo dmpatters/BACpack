@@ -13,6 +13,8 @@ You need a running BACpack device on the controller's network (it sends the read
    - **Bind address**. Blank uses the server's default.
 4. Click **Create device**. The new device is saved stopped.
 
+![The BACnet client tab after a Who-Is, with the clone panel open on one of the devices it found](../images/clone-panel.png)
+
 **Discard** throws the read away. Only one clone read per device can run at a time.
 
 Started on the site's network, a clone with the controller's instance would clash with it, and its notification classes would send duplicate alarms to the real front end. Change its instance or recipients first, or start it elsewhere.

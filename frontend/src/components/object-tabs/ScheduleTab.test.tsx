@@ -529,14 +529,16 @@ describe("remote write targets", () => {
     );
     renderTab(obj);
     const user = userEvent.setup();
-    const instance = await screen.findByLabelText("Remote object instance");
-    await user.clear(instance);
-    await user.type(instance, "7");
+    // An edited field outside the target's identity: the status is looked up
+    // by the target as edited, so changing the instance would hide it.
+    const priority = await screen.findByLabelText("Priority for writing (1-16)");
+    await user.clear(priority);
+    await user.type(priority, "9");
 
     release();
     await vi.waitFor(() => expect(objectsApi.get).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 0)); // let the resolved status render
-    expect(screen.getByLabelText("Remote object instance")).toHaveValue(7);
+    expect(await screen.findByText(/sent active at 2026-10-01 12:00:00 UTC/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Priority for writing (1-16)")).toHaveValue(9);
   });
 
   it("shows a binary remote target's polled status as active", async () => {

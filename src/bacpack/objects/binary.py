@@ -44,9 +44,11 @@ class BinaryRangeValidated:
         await super().write_property(attr, value, index, priority)
 
 
-# OutOfService: a presentValue write is refused unless outOfService is true
+# OutOfService: a presentValue write is refused unless outOfService is true.
+# It comes before the range check, so an in-service write is writeAccessDenied
+# whatever its value.
 class GatedBinaryInputObject(
-    StatusFlagsMonitored, PresentValueMonitored, WritePropertyAllowlistedInput, BinaryRangeValidated, OutOfService, BinaryInputObject
+    StatusFlagsMonitored, PresentValueMonitored, WritePropertyAllowlistedInput, OutOfService, BinaryRangeValidated, BinaryInputObject
 ):
     pass
 
@@ -67,7 +69,7 @@ class ValidatedBinaryValueObjectCmd(
 
 # Intrinsic reporting (ChangeOfState) variants.
 class GatedBinaryInputObjectIR(
-    StatusFlagsMonitored, PresentValueMonitored, WritePropertyAllowlistedInput, AlarmConfigWritable, BinaryRangeValidated, OutOfService, BinaryInputObjectIR
+    StatusFlagsMonitored, PresentValueMonitored, WritePropertyAllowlistedInput, AlarmConfigWritable, OutOfService, BinaryRangeValidated, BinaryInputObjectIR
 ):
     _WRITABLE_ATTRS = WritePropertyAllowlistedInput._WRITABLE_ATTRS | BINARY_ALARM_CONFIG_ATTRS
 

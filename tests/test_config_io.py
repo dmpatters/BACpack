@@ -1081,7 +1081,8 @@ def test_backup_of_one_device_restores_onto_another(session_factory):
 
     with session_factory() as session:
         target = session.get(Device, 2)
-        assert target.name == "Source"
+        # Another device has the backup's name, so the target keeps its own.
+        assert target.name == "Target"
         assert target.bind_address == "10.0.0.6/24"
         assert sorted(o.name for o in target.objects) == ["Pump", "Setpoint"]
 
@@ -1628,6 +1629,7 @@ def test_a_backup_of_a_linked_bbmd_restores_onto_a_device_on_another_server(sess
 
     with session_factory() as session:
         other = session.get(Device, 9)
+        assert other.name == "Other"
         assert other.network_role == "normal" and other.bbmd_links == []
 
 
@@ -1667,6 +1669,43 @@ def test_export_import_carries_trend_log_identity():
     )
     [row] = parse_config(export_config([device]))[0]["objects"]
     assert (row["trend_log_instance"], row["trend_log_name"]) == (77, "Zone Temp Log")
+
+
+def test_export_writes_each_trended_objects_effective_trend_log_instance():
+    device = Device(id=1, name="Dev-1")
+    device.objects.extend(
+        [
+            BacnetObject(id=5, object_type="analog-input", instance_number=1, name="AI-1", trended=True),
+            BacnetObject(
+                id=6, object_type="analog-input", instance_number=2, name="AI-2", trended=True, trend_log_instance=77
+            ),
+            BacnetObject(id=7, object_type="analog-input", instance_number=3, name="AI-3"),
+        ]
+    )
+    rows = parse_config(export_config([device]))[0]["objects"]
+    assert [row["trend_log_instance"] for row in rows] == [5, 77, None]
+    backup = json.loads(export_device_backup(device))
+    assert [o["trend_log_instance"] for o in backup["devices"][0]["objects"]] == [5, 77, None]
+    # The device's own rows are untouched.
+    assert device.objects[0].trend_log_instance is None
+
+
+def test_a_trend_log_instance_survives_export_then_import_elsewhere_and_back(session_factory):
+    with session_factory() as session:
+        device = Device(id=1, name="Dev-1")
+        device.objects.append(
+            BacnetObject(object_type="analog-input", instance_number=1, name="AI-1", trended=True)
+        )
+        session.add(device)
+        session.commit()
+        document = export_config([device])
+        original = device.objects[0].id
+        assert document["devices"][0]["objects"][0]["trend_log_instance"] == original
+        rows = parse_config(document)[0]["objects"]
+        # Back onto the same device: the object's own id as its fixed instance is no clash.
+        sync_objects_for_device(session, device, rows, dry_run=False)
+        session.commit()
+        assert session.query(BacnetObject).one().trend_log_instance == original
 
 
 def test_a_sync_that_creates_a_trended_object_on_a_fixed_instance_id_is_refused(session_factory):
@@ -1860,3 +1899,157 @@ def test_parse_config_refuses_a_trended_notification_class():
     nc = {"object_type": "notification-class", "instance_number": 1, "name": "NC-1", "trended": True}
     with _pytest.raises(ConfigImportError, match="Notification Class can't be trended"):
         parse_config({"devices": [{"id": 1, "name": "D", "objects": [nc]}]})
+
+
+# --- Device names are unique among devices (new or changed names only) -----
+
+
+def _named_devices(session_factory, *pairs):
+    with session_factory() as session:
+        for device_id, name in pairs:
+            session.add(Device(id=device_id, name=name, vendor_identifier=999))
+        session.commit()
+
+
+def _sync(session_factory, devices, *, dry_run=False):
+    with session_factory() as session:
+        if not dry_run:
+            lock_both_files(session)
+        result = sync_config(session, parse_config({"version": CONFIG_VERSION, "devices": devices}), dry_run=dry_run)
+        if not dry_run:
+            session.commit()
+        return result
+
+
+def _names(session_factory):
+    with session_factory() as session:
+        return {d.id: d.name for d in session.query(Device)}
+
+
+def test_a_sync_refuses_a_new_device_with_a_name_another_device_keeps(session_factory):
+    _named_devices(session_factory, (1, "Boiler"))
+    devices = [{"id": 1, "name": "Boiler"}, {"id": 2, "name": "Boiler"}]
+    for dry_run in (True, False):
+        with pytest.raises(ConfigImportError, match="a device named 'Boiler' already exists"):
+            _sync(session_factory, devices, dry_run=dry_run)
+    assert _names(session_factory) == {1: "Boiler"}
+
+
+def test_a_sync_refuses_a_file_with_two_new_devices_of_one_name(session_factory):
+    with pytest.raises(ConfigImportError, match="already exists"):
+        _sync(session_factory, [{"id": 1, "name": "Boiler"}, {"id": 2, "name": "Boiler"}], dry_run=True)
+
+
+def test_a_sync_refuses_a_rename_onto_another_devices_name(session_factory):
+    _named_devices(session_factory, (1, "Boiler"), (2, "Chiller"))
+    with pytest.raises(ConfigImportError, match="'Boiler'"):
+        _sync(session_factory, [{"id": 1, "name": "Boiler"}, {"id": 2, "name": "Boiler"}])
+
+
+def test_a_sync_may_swap_names_or_take_a_name_a_deleted_device_gives_up(session_factory):
+    _named_devices(session_factory, (1, "Boiler"), (2, "Chiller"))
+    _sync(session_factory, [{"id": 1, "name": "Chiller"}, {"id": 2, "name": "Boiler"}])
+    assert _names(session_factory) == {1: "Chiller", 2: "Boiler"}
+    _sync(session_factory, [{"id": 3, "name": "Boiler"}])
+    assert _names(session_factory) == {3: "Boiler"}
+
+
+def test_a_sync_keeps_devices_that_already_share_a_name(session_factory):
+    _named_devices(session_factory, (1, "Boiler"), (2, "Boiler"))
+    both = [{"id": 1, "name": "Boiler"}, {"id": 2, "name": "Boiler", "description": "edited"}]
+    _sync(session_factory, both)
+    assert _names(session_factory) == {1: "Boiler", 2: "Boiler"}
+    with pytest.raises(ConfigImportError, match="already exists"):
+        _sync(session_factory, [{"id": 1, "name": "Boiler"}, {"id": 2, "name": "Boiler"}, {"id": 3, "name": "Boiler"}])
+
+
+def test_a_restore_naming_another_devices_name_keeps_the_name_and_applies_the_rest(session_factory):
+    _seed(session_factory)
+    _named_devices(session_factory, (50, "Taken"))
+    doc = _backup_doc(session_factory)
+    doc["devices"][0]["name"] = "Taken"
+    doc["devices"][0]["description"] = "restored"
+    summary = _restore(session_factory, 1, doc)
+    assert summary["name_kept"] == "Taken"
+    with session_factory() as session:
+        assert (session.get(Device, 1).name, session.get(Device, 1).description) == ("Plant", "restored")
+
+
+def test_a_restore_keeping_the_name_says_so(session_factory):
+    _seed(session_factory, device_id=1, name="Source")
+    _named_devices(session_factory, (2, "Target"))
+    summary = _restore(session_factory, 2, _backup_doc(session_factory, 1))
+    assert summary["name_kept"] == "Source"
+    assert "name_kept" not in _restore(session_factory, 1, _backup_doc(session_factory, 1))
+
+
+def test_a_device_sharing_its_name_restores_its_own_backup(session_factory):
+    _seed(session_factory, device_id=1, name="Source")
+    _named_devices(session_factory, (2, "Source"))
+    doc = _backup_doc(session_factory, 1)
+    doc["devices"][0]["description"] = "from the backup"
+    summary = _restore(session_factory, 1, doc)
+    assert "name_kept" not in summary
+    with session_factory() as session:
+        assert session.get(Device, 1).description == "from the backup"
+        assert session.get(Device, 1).name == "Source"
+
+
+def test_create_devices_refuses_a_name_taken_by_a_new_or_a_saved_device(session_factory):
+    from bacpack.config_io import create_devices
+
+    _named_devices(session_factory, (1, "Boiler"))
+
+    def create(devices):
+        parsed = parse_config({"version": CONFIG_VERSION, "devices": devices})
+        with session_factory() as session:
+            lock_both_files(session)
+            create_devices(session, parsed)
+            session.commit()
+
+    with pytest.raises(ConfigImportError, match="a device named 'Chiller' already exists"):
+        create([{"id": 2, "name": "Chiller"}, {"id": 3, "name": "Chiller"}])
+    with pytest.raises(ConfigImportError, match="a device named 'Boiler' already exists"):
+        create([{"id": 2, "name": "Boiler"}])
+    assert _names(session_factory) == {1: "Boiler"}
+    create([{"id": 2, "name": "Chiller"}])
+    assert _names(session_factory) == {1: "Boiler", 2: "Chiller"}
+
+
+def test_a_trend_log_instance_is_the_sources_number_when_imported_on_another_server(session_factory):
+    # The source's row id is 42; here the object gets another row id.
+    source = Device(id=1, name="Dev-1")
+    source.objects.append(
+        BacnetObject(id=42, object_type="analog-input", instance_number=1, name="AI-1", trended=True)
+    )
+    document = json.loads(json.dumps(export_config([source])))
+    _sync(session_factory, document["devices"])
+    with session_factory() as session:
+        saved = session.query(BacnetObject).one()
+        assert saved.id != 42
+        assert saved.trend_log_instance == 42
+
+
+def test_a_csv_from_another_server_clashing_with_a_local_default_trend_log_is_refused(session_factory):
+    # Accepted: the file's Trend Log number is another server's row id and
+    # here it is the local trended object's own default.
+    from bacpack.config_io import OBJECT_FIELD_DEFAULTS, object_to_dict
+    from bacpack.csv_io import export_objects_csv, parse_objects_csv
+
+    with session_factory() as session:
+        device = Device(id=1, name="Dev-1")
+        device.objects.append(
+            BacnetObject(object_type="analog-input", instance_number=1, name="AI-1", trended=True)
+        )
+        session.add(device)
+        session.commit()
+        local_id = device.objects[0].id
+        rows = [object_to_dict(o) for o in device.objects]
+        foreign = BacnetObject(
+            id=local_id, object_type="analog-input", instance_number=9, name="AI-9", trended=True
+        )
+        [parsed] = parse_objects_csv(export_objects_csv([foreign]))
+        assert parsed.values["trend_log_instance"] == local_id
+        merged = [*rows, {**OBJECT_FIELD_DEFAULTS, **parsed.values}]
+        with pytest.raises(ConfigImportError, match="Trend Log"):
+            sync_objects_for_device(session, device, merged, dry_run=True)

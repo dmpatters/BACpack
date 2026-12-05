@@ -2,6 +2,7 @@
 testing shape as PendingWritePoller."""
 from __future__ import annotations
 
+import math
 import random
 import time
 from unittest.mock import Mock
@@ -275,6 +276,40 @@ async def test_follow_tracks_its_source(session_factory):
     await write_manual_value(_live(app, "analog-value", 1), 5.0)
     await _runner(session_factory, app, _Clock()).tick()
     assert _live(app, "analog-value", 2).presentValue == 11.0
+
+
+@pytest.mark.asyncio
+async def test_follow_writes_nothing_while_its_source_is_nan(session_factory, monkeypatch):
+    _add(session_factory, object_type="analog-value", instance_number=1, name="AV-1")
+    _add(
+        session_factory,
+        object_type="analog-value",
+        instance_number=2,
+        name="AV-2",
+        simulation={"kind": "follow", "source": "analog-value:1", "interval_s": 1},
+    )
+    app = _app(session_factory)
+    clock = _Clock(1000.0)
+    runner = _runner(session_factory, app, clock)
+    await write_manual_value(_live(app, "analog-value", 1), 5.0)
+    await runner.tick()
+    assert _live(app, "analog-value", 2).presentValue == 5.0
+
+    writes = []
+    real = simulation_runner.write_feed_value
+
+    async def counting(live, value):
+        writes.append(value)
+        return await real(live, value)
+
+    monkeypatch.setattr(simulation_runner, "write_feed_value", counting)
+    await write_manual_value(_live(app, "analog-value", 1), float("nan"))
+    assert math.isnan(_live(app, "analog-value", 1).presentValue)
+    for step in range(5):
+        clock.t = 1001.0 + step
+        await runner.tick()
+    assert writes == []
+    assert _live(app, "analog-value", 2).presentValue == 5.0
 
 
 @pytest.mark.asyncio

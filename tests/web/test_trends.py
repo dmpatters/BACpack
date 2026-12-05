@@ -82,6 +82,40 @@ def test_trend_data_endpoint_respects_limit(web_client):
     assert [row["value"] for row in r.json()] == [3.0, 4.0]  # most recent 2, oldest-first
 
 
+
+def test_the_trend_body_is_rendered_off_the_event_loop(web_client, monkeypatch):
+    # A full log is 32767 rows: encoded on the loop, it stalls every other
+    # web request for about 0.3 s on a small machine.
+    import asyncio
+
+    from starlette.responses import JSONResponse
+    from bacpack.trending import record_sample
+
+    _create_device(web_client)
+    obj = _create_object(web_client, trended=True, trend_mode="interval", trend_interval_seconds=30)
+    for v in (1.0, 2.0):
+        record_sample(web_client.app.state.session_factory, obj["id"], v)
+
+    on_loop = []
+    real_render = JSONResponse.render
+
+    def render(self, content):
+        if isinstance(content, list):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+        return real_render(self, content)
+
+    monkeypatch.setattr(JSONResponse, "render", render)
+    r = web_client.get(f"/api/devices/599001/objects/{obj['id']}/trend")
+
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/json"
+    assert [row["value"] for row in r.json()] == [1.0, 2.0]
+    assert on_loop == [False]
+
 def test_trend_export_csv(web_client):
     from bacpack.trending import record_sample
 

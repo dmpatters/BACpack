@@ -18,6 +18,8 @@ from typing import Any, Callable, TypeVar
 
 from sqlalchemy.orm import Session
 
+from . import held_tasks
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -37,8 +39,18 @@ def _lock() -> asyncio.Lock:
 async def run_in_order(save: Callable[..., T], *args: Any) -> T:
     """Runs `save(*args)` in a worker thread after every save started before
     it; a failure propagates."""
-    async with _lock():
-        return await asyncio.to_thread(save, *args)
+    lock = _lock()
+    await lock.acquire()
+    try:
+        work = held_tasks.hold(asyncio.ensure_future(asyncio.to_thread(save, *args)))
+    except BaseException:
+        lock.release()
+        raise
+    # The lock goes when the thread's save ends, not when this caller does:
+    # a caller cancelled (at shutdown) leaves its save running in the thread,
+    # and the next save must still wait for it.
+    work.add_done_callback(lambda _done: lock.release())
+    return await asyncio.shield(work)
 
 
 async def save(session_factory, change: Callable[[Session], None], what: str) -> None:

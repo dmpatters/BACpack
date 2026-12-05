@@ -1,16 +1,17 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ImportEdePanel from "./ImportEdePanel";
-import { PlanChangedError, edeApi } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, edeApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import type { EdeDeviceChoice, EdeDevicePlan, EdePlanResult, EdeReadResult } from "../api/types";
 
 vi.mock("../api/endpoints", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/endpoints")>();
   return {
+    FileChangedError: actual.FileChangedError,
     PlanChangedError: actual.PlanChangedError,
     edeApi: { read: vi.fn(), plan: vi.fn(), create: vi.fn() },
     versionApi: { get: vi.fn().mockResolvedValue({ version: "0.39.0", service: false }) },
@@ -222,6 +223,54 @@ describe("ImportEdePanel", () => {
     await screen.findByRole("group", { name: "Device 2000 Chiller" });
     await user.click(screen.getByRole("button", { name: "Create devices" }));
     expect(await screen.findByText(/a device named 'Boiler' already exists/)).toBeInTheDocument();
+  });
+
+  it("drops a read that lands after a newer file was chosen", async () => {
+    const user = userEvent.setup();
+    let finishFirst: (r: EdeReadResult) => void = () => {};
+    const ahu: EdeReadResult = {
+      ...twoDevices,
+      devices: [{ instance: 3000, name: "AHU", object_count: 5, existing_device: null }],
+    };
+    vi.mocked(edeApi.read)
+      .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+      .mockResolvedValueOnce(ahu);
+    renderPanel();
+    await user.upload(screen.getByLabelText("EDE file"), edeFile);
+    await user.upload(screen.getByLabelText("EDE file"), new File(["#keyname\n"], "ahu.csv"));
+    expect(await screen.findByRole("checkbox", { name: "Create device 3000" })).toBeChecked();
+    await act(async () => finishFirst(twoDevices));
+    expect(screen.getByRole("checkbox", { name: "Create device 3000" })).toBeChecked();
+    await screen.findByRole("group", { name: "Device 3000 AHU" });
+    expect(vi.mocked(edeApi.plan).mock.lastCall?.[2]).toEqual([{ instance: 3000, id: 3000, name: "AHU" }]);
+  });
+
+  it("a file changed on disk says so and can be picked again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(edeApi.plan).mockRejectedValueOnce(new FileChangedError(["file"]));
+    renderPanel();
+    await chooseFile(user);
+    expect(await screen.findByText(/the file changed after it was picked\. Pick it again/)).toBeInTheDocument();
+    const input = screen.getByLabelText("EDE file") as HTMLInputElement;
+    expect(input.files).toHaveLength(0);
+    expect(screen.queryByRole("checkbox", { name: "Create device 1000" })).not.toBeInTheDocument();
+    await user.upload(input, edeFile);
+    expect(await screen.findByRole("group", { name: "Device 1000 Boiler" })).toBeInTheDocument();
+    expect(screen.queryByText(/changed after it was picked/)).not.toBeInTheDocument();
+    expect(edeApi.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("a state texts file changed on disk is cleared and the EDE file read without it", async () => {
+    const user = userEvent.setup();
+    const texts = new File(["1;Off;On\n"], "states.csv");
+    vi.mocked(edeApi.read).mockRejectedValueOnce(new FileChangedError(["state_texts"]));
+    renderPanel();
+    await user.upload(screen.getByLabelText("State texts file"), texts);
+    await chooseFile(user);
+    expect(await screen.findByText(/the state texts file changed after it was picked/)).toBeInTheDocument();
+    expect((screen.getByLabelText("State texts file") as HTMLInputElement).files).toHaveLength(0);
+    await screen.findByRole("group", { name: "Device 1000 Boiler" });
+    expect(edeApi.read).toHaveBeenLastCalledWith(edeFile, null);
   });
 
   it("shows a file the server refuses", async () => {

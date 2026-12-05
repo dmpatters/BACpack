@@ -480,6 +480,20 @@ def test_a_new_main_file_does_not_inherit_a_surviving_history_file(tmp_path):
         assert get_or_create_history_counters(session).trend_total_sample_count == 0
 
 
+def _spells_the_instance_limit(line: str) -> bool:
+    import re
+
+    squeezed = re.sub(r"[\s_]", "", line.lower())
+    return bool(re.search(r"4194302|0x3ffffe|\(1<<22\)-2|2\*\*22-2", squeezed))
+
+
+def test_the_instance_limit_scan_matches_the_limit_forms_only():
+    for line in ("X = 4_194_302", "X = 0x3FFFFE", "x = 0x3ffffe", "X = (1 << 22) - 2", "X = 2 ** 22 - 2"):
+        assert _spells_the_instance_limit(line), line
+    for line in ("buffer = bytearray(1 << 22)", "size = 2 ** 22", "type << 22", "4194303", "0x3fffff"):
+        assert not _spells_the_instance_limit(line), line
+
+
 def test_the_bacnet_instance_limit_is_written_once():
     """Every range check imports models.MAX_INSTANCE (a message may name the
     range through it), so the limit can't drift between save paths."""
@@ -495,7 +509,7 @@ def test_the_bacnet_instance_limit_is_written_once():
         f"{path.relative_to(package)}:{number}"
         for path in sorted(package.rglob("*.py"))
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if re.search(r"4_?194_?302", line)
+        if _spells_the_instance_limit(line)
     ]
     assert len(found) == 1 and found[0].startswith("models.py:"), found
 

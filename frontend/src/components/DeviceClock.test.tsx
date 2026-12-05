@@ -5,12 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeviceClock from "./DeviceClock";
 import { devicesApi } from "../api/endpoints";
 import type { DeviceClockState } from "../api/types";
+import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({ devicesApi: { setClock: vi.fn() } }));
 
 function renderClock(clock: DeviceClockState) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <DeviceClock deviceId={1} clock={clock} />
     </QueryClientProvider>
@@ -34,6 +35,12 @@ describe("DeviceClock", () => {
     expect(screen.getByTestId("device-clock-reading")).toHaveTextContent(
       "2026-09-25 14:03:12 device time · +3m 12s ahead of host"
     );
+  });
+
+  it("names every control", () => {
+    const { container } = renderClock(ahead);
+    expect(container.querySelector('input[type="datetime-local"]')).not.toBeNull();
+    expectNamedControls(container);
   });
 
   it("marks a pending change", () => {

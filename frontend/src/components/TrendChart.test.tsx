@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import TrendChart from "./TrendChart";
@@ -146,6 +146,48 @@ describe("TrendChart", () => {
     expect(rows[0]).toHaveTextContent("73");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "View as chart" })).toBeInTheDocument();
+  });
+
+  it("follows the plot's width again after View as table and back", async () => {
+    // Each observer and the element it watches; a new width reaches only
+    // observers still connected. (Tailwind scans tests: a word that is a
+    // utility class name here would ship in the CSS.)
+    type Watch = { el: Element; connected: boolean; report: (width: number) => void };
+    const observers: Watch[] = [];
+    class FakeResizeObserver {
+      private watching: Watch[] = [];
+      constructor(private cb: ResizeObserverCallback) {}
+      observe(el: Element) {
+        const watch: Watch = {
+          el,
+          connected: true,
+          report: (width) => {
+            if (watch.connected) this.cb([{ contentRect: { width } } as ResizeObserverEntry], this as never);
+          },
+        };
+        this.watching.push(watch);
+        observers.push(watch);
+      }
+      disconnect() {
+        for (const w of this.watching) w.connected = false;
+      }
+      unobserve() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      const user = userEvent.setup();
+      const { container } = draw(range());
+      const widenPlot = (w: number) =>
+        act(() => observers.filter((o) => o.el.isConnected).forEach((o) => o.report(w)));
+      widenPlot(800);
+      expect(container.querySelector("svg")).toHaveAttribute("width", "800.0");
+      await user.click(screen.getByRole("button", { name: "View as table" }));
+      await user.click(screen.getByRole("button", { name: "View as chart" }));
+      widenPlot(900);
+      expect(container.querySelector("svg")).toHaveAttribute("width", "900.0");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says when the chart is thinned and when history starts inside the range", () => {

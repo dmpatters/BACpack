@@ -269,6 +269,25 @@ def test_import_without_settings_leaves_them_alone(session):
     assert session.get(ServerSettings, 1).trend_retention_days == 11
 
 
+def test_import_with_a_settings_key_left_out_keeps_the_saved_value(session):
+    _device(session)
+    settings = session.get(ServerSettings, 1)
+    settings.trend_retention_days = 11
+    settings.log_retention_days = 5
+    session.commit()
+    document = _export(session)
+    document["settings"] = {"trend_soft_limit_mb": 8}
+
+    result = _import(session, document)
+
+    assert result["settings_changed"] is True
+    settings = session.get(ServerSettings, 1)
+    assert (settings.trend_retention_days, settings.log_retention_days, settings.trend_soft_limit_mb) == (11, 5, 8)
+
+    document["settings"] = {}
+    assert _import(session, document)["settings_changed"] is False
+
+
 def test_reimporting_keep_forever_retention_keeps_it(session):
     _device(session)
     settings = session.get(ServerSettings, 1)

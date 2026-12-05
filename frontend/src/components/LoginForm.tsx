@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { authApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
+import { AUTH_STATE_KEY } from "../utils/useAuthState";
 import Button from "./Button";
 import { Field, Form, FormActions } from "./Form";
 import Callout from "./Callout";
@@ -21,13 +22,20 @@ function failureText(err: unknown): string {
 // The username and password form of the Login page and of the dialog that
 // replaces it when a session ends under an open page.
 export default function LoginForm({ onSignedIn }: { onSignedIn: () => void }) {
+  const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const login = useMutation({
-    mutationFn: () => authApi.login({ username, password }),
+    // The stored name is trimmed; a pasted or autofilled space would fail the login.
+    mutationFn: () => authApi.login({ username: username.trim(), password }),
     onSuccess: () => {
       setPassword("");
       onSignedIn();
+    },
+    // 409: the login was turned off elsewhere. Reading the state again leaves
+    // this form for the page that applies now.
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) queryClient.invalidateQueries({ queryKey: AUTH_STATE_KEY });
     },
   });
 
@@ -50,7 +58,7 @@ export default function LoginForm({ onSignedIn }: { onSignedIn: () => void }) {
         />
       </Field>
       <FormActions>
-        <Button variant="primary" type="submit" disabled={login.isPending || !username || !password}>
+        <Button variant="primary" type="submit" disabled={login.isPending || !username.trim() || !password}>
           Sign in
         </Button>
       </FormActions>

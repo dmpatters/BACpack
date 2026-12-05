@@ -115,7 +115,12 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
     onError: (err) => setNotice({ type: "error", message: errorMessage(err) }),
   });
 
-  const shown = sortRows(visibleObjects(objects, search, typeFilter), sort, SORT_KEYS);
+  // A type whose last object went is no longer an option: the filter lets go of it.
+  const activeType = objects.some((o) => o.object_type === typeFilter) ? typeFilter : "";
+  useEffect(() => {
+    if (!objectsPending && activeType !== typeFilter) setTypeFilter("");
+  }, [objectsPending, activeType, typeFilter]);
+  const shown = sortRows(visibleObjects(objects, search, activeType), sort, SORT_KEYS);
 
   // A row the search or filter hides leaves the selection, so a bulk action
   // never touches a row the user can't see.
@@ -185,12 +190,12 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
         <TableToolbar
           actions={addButton}
           search={search}
-          onSearch={(v) => changeView(v, typeFilter)}
+          onSearch={(v) => changeView(v, activeType)}
           searchLabel="Search objects"
           placeholder="Search name, id or description"
           filter={{
             label: "Object type",
-            value: typeFilter,
+            value: activeType,
             onChange: (v) => changeView(search, v),
             options: [
               { value: "", label: "All types" },

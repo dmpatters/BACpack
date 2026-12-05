@@ -548,6 +548,12 @@ TRIGGERS: dict = {
         "AFTER UPDATE OF bind_address ON main.devices "
         f"BEGIN {_bump('SELECT device_id FROM device_links WHERE linked_device_id = NEW.id')} END"
     ),
+    # A BBMD without its own bind address, or linking one, builds its table from the server default.
+    "bacpack_server_settings_bind": (
+        "AFTER UPDATE OF bind_address ON main.server_settings "
+        "WHEN OLD.bind_address IS NOT NEW.bind_address "
+        f"BEGIN {_bump("SELECT id FROM devices WHERE network_role = 'bbmd'")} END"
+    ),
     **_config_triggers("device_links", _own_device),
     "bacpack_devices_delete_links": (
         "AFTER DELETE ON main.devices "

@@ -13,6 +13,7 @@ from .choices import canonicalize_object_fields
 from .config_io import (
     OBJECT_FIELDS,
     OBJECT_FIELD_DEFAULTS,
+    exported_trend_log_instance,
     object_to_dict,
     validate_object_row,
 )
@@ -208,7 +209,8 @@ def _export_cell(obj: BacnetObject, field: str) -> str:
     if owner is not None and owner != obj.object_type:
         return ""
     fmt = CELL_FORMATS[field]
-    cell = _encode_cell(fmt, getattr(obj, field))
+    value = exported_trend_log_instance(obj) if field == "trend_log_instance" else getattr(obj, field)
+    cell = _encode_cell(fmt, value)
     if fmt in (TEXT, TEXT_LIST):
         return _escape_formula(cell)
     return cell

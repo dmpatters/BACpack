@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.2
+
+- BBMD: changing the server's default bind address now reaches a running BBMD device that has no bind address of its own, or that links one, so the device shows that it needs a restart to pick up the new address in its broadcast distribution table. Before, it showed nothing until something else on the device changed.
+- Config import: a settings key the file leaves out keeps its saved value. Before, a hand-trimmed file reset it to the default (log retention to 14 days, for one).
+- Exports: the config file, the device backup and the CSV give each trended point's Trend Log instance, the number it uses when none is set, so an import elsewhere keeps it. Before, they wrote it blank and the import gave the point a new number. A CSV merged into a device on another server can now be refused when a Trend Log number it carries is already used there; rename or renumber one, as the message says. The Trending tab shows that number beside the blank field.
+- Devices: a new or changed device name that another device already has is refused, from the device form, a clone, a config import or restore, EDE, the sample and a BACnet write of the device's Object_Name (duplicate-name). Devices that already share a name keep saving other changes until one is renamed. A restore whose backup carries another device's name applies everything else and keeps the device's own name, noting it in the device's log.
+- Imports: a file saved again on disk after it was picked (a CSV, an EDE file, its state texts or a config file) now says "the file changed after it was picked. Pick it again." and clears that file, so the same file can be picked again. Before, Preview and Import failed with "Failed to fetch" until another file was picked.
+- Import EDE: when a second file is chosen while the first is still being read, the first file's read no longer replaces the device list. Before, a slow first read could show the second file's devices with the first file's rows, or with none.
+- Trend chart: after View as table and back, the chart follows its card's width again. Before, it kept its old width, clipped or with a blank strip, until the tab was opened again.
+- Setup and Login: when setup was finished in another browser, or the login was turned off elsewhere, the page now switches to the screen that applies. Before, it stayed on a form whose every retry failed until the page was reloaded.
+- Network role: a registration lifetime left blank or 0 under Foreign device, then a switch to another role, no longer makes the save fail. The saved lifetime is kept. Before, the save was refused over a field no longer on screen.
+- Imports: a file preview or import after the session ended (or before setup) brings up the sign-in dialog or the setup page, as other pages do. Before, it only showed "login required" in red.
+- BACnet connectors: editing a mapping that reads or writes an array element (an index set through the API or an import) to point at another object or property drops the index. Before, the mapping kept reading or writing that element of the new point.
+- Objects: once the last object of the filtered type is deleted, the type filter goes back to all types. Before, the list showed nothing, and picking "All types" didn't clear it.
+- Security: renaming the user with a space at either end saves the trimmed name and shows "Saved.". Before, the form stayed unsaved. The login form trims the username too, so a pasted name with a trailing space signs in.
+- Calendars and schedule exceptions: a date in a year more than eight years ahead, or a range starting then, shows its dates. Before, it said it matched no date.
+- Process tab: the "Applies on start." note goes away once the device is running.
+- Restart all: the failure message names each device that didn't come back.
+- Alarms: an object in FAULT whose Reliability changes to another fault (a proxy going from communication failure to configuration error) sends a to-fault notification with the new reason. Before, the change raised an error in the device's log, and no notification went out. Editing an object while it's in FAULT no longer logs that error either.
+- Binary and Multi-state Inputs: a BACnet write of an out-of-range Present_Value while the input is in service is refused with write-access-denied, as any Present_Value write to an in-service input is. Before, it was refused with value-out-of-range.
+- EDE import: a description or state text holding a form feed, a vertical tab or a Unicode line or paragraph separator (text pasted from a document) stays whole. Before, it was cut there, and the rest was read as a row of its own and skipped with a note.
+- Simulators: a Follow simulator whose source holds NaN (a BACnet client can write one) writes nothing until the source is a number again, and its target keeps its last value. Before, it copied NaN to its target and rewrote it every interval.
+- Devices: stopping the service while a device was still starting stops that device cleanly, releasing its connectors' remote writes. Before, the device marked itself running over the stop and was killed after 10 seconds.
+- Devices: a BACnet write's config save interrupted at shutdown no longer lets the next save run beside it.
+- Trends API: a download of a whole trend log (`GET .../trend?limit=32767`) no longer pauses every other web request while it's encoded, about 0.3 s on a small machine.
+- Multi-state objects: one whose state names are blank or repeated (from a clone, an import, the API or a BACnet write, as real controllers have them) can be saved from its General or Schedule tab, with the problem shown as a warning. Before, every save was refused until the names were changed. Names edited there still have to be filled in and different.
+- Logs: when log or traffic rows can't be saved to the database, the report goes to `history-writer-errors.log` in the data folder (about 64 KiB, one older file kept) as well as the console, and the diagnostics download includes it. Before, a device run as a service lost the report.
+- Tests: the engine's crash-mark checks wait for the health check's result instead of a fixed 0.1 s, so a slow CI runner no longer fails them.
+- DeviceCommunicationControl and ReinitializeDevice: the once-a-minute log line for requests refused while too many wait for the password check names their source address, or how many addresses sent them and the last one.
+
 ## 1.0.1
 
 - EDE import: matching the file's Trend Logs to their points no longer walks every point once per log, so a large file with many logs plans (and dry-runs) in a fraction of the time. The matches are the same.

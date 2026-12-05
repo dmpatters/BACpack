@@ -55,6 +55,27 @@ describe("api errors", () => {
     expect(isNotFound(err)).toBe(true);
     expect(isNotFound(new Error("Failed to fetch"))).toBe(false);
   });
+
+  it.each([
+    ["900", 900],
+    ["0", undefined],
+    ["soon", undefined],
+    [null, undefined],
+  ])("reads a Retry-After of %s as %s seconds", async (header, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "too many failed logins" }), {
+          status: 429,
+          headers: header === null ? {} : { "Retry-After": header },
+        })
+      )
+    );
+    const err = await api.post("/api/auth/login", {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(429);
+    expect((err as ApiError).retryAfterSeconds).toBe(expected);
+  });
 });
 
 describe("auth handlers", () => {

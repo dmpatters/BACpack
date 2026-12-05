@@ -259,7 +259,7 @@ describe("DeviceProcessTab", () => {
     expect(field).toHaveAccessibleDescription(`${BIND_ADDRESS_HELP} Blank uses the default.`);
   });
 
-  it("drops the 'applies when the device starts' note once the device is running", async () => {
+  it("drops the 'Applies on start.' note once the device is running", async () => {
     const user = userEvent.setup();
     vi.mocked(devicesApi.get).mockResolvedValue(device);
     vi.mocked(devicesApi.update).mockResolvedValue({ ...device, bind_address: "192.168.1.51/24" });
@@ -279,7 +279,7 @@ describe("DeviceProcessTab", () => {
     vi.mocked(engineApi.status).mockResolvedValue([statusOf("running")]);
     await act(() => client.invalidateQueries({ queryKey: ["engineStatus"] }));
 
-    await waitFor(() => expect(screen.queryByText(/applies when the device starts/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Applies on start/)).not.toBeInTheDocument());
   });
 
   it("omits the capabilities summary when the request fails", async () => {

@@ -4,7 +4,7 @@ import type { BacnetObjectDTO } from "../../api/types";
 import { formStateToPatch, isMultiState, toFormState, type ObjectFormState } from "../../utils/objectForm";
 import StateEditor from "../StateEditor";
 import ValueControl from "../ValueControl";
-import { renumberValue, stateProblems, stateReferences } from "../../utils/stateNames";
+import { editedStateProblem, renumberValue, stateReferences } from "../../utils/stateNames";
 import { bacnetWritableHelp, hasRelinquishDefault, hasUnits, isInput, valueFamily } from "../../utils/objectTypes";
 import { unitSuffix } from "../../utils/units";
 import Button from "../Button";
@@ -39,7 +39,7 @@ export default function GeneralTab({
 
   const multiState = isMultiState(obj.object_type);
   const family = valueFamily(obj.object_type);
-  const problem = useSubmitProblem(multiState ? stateProblems(form.stateText).message : null);
+  const problem = useSubmitProblem(multiState ? editedStateProblem(form.stateText, baseline.stateText) : null);
 
   return (
     <Form

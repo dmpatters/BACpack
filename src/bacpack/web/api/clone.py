@@ -187,6 +187,8 @@ def plan_clone(
     problem = plan.problem
     if session.get(Device, new_id) is not None:
         problem = f"device {new_id} already exists"
+    elif problem is None:
+        problem = object_config.find_device_name_clash(session, new_name)
     return {
         "plan": {
             "device": plan.device,

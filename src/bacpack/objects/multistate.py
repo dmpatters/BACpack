@@ -155,7 +155,7 @@ def _state_number(value):
 
 class GatedMultiStateInputObject(
     StatusFlagsMonitored, PresentValueMonitored,
-    WritePropertyAllowlistedMultiStateInput, StateTextEditable, MultiStateCOV, MultiStateRangeValidated, OutOfService,
+    WritePropertyAllowlistedMultiStateInput, StateTextEditable, MultiStateCOV, OutOfService, MultiStateRangeValidated,
     MultiStateInputObject,
 ):
     pass
@@ -253,8 +253,8 @@ class GatedMultiStateInputObjectIR(
     AlarmConfigWritable,
     StateTextEditable,
     MultiStateCOV,
-    MultiStateRangeValidated,
     OutOfService,
+    MultiStateRangeValidated,
     MultiStateInputObjectIR,
 ):
     _WRITABLE_ATTRS = WritePropertyAllowlistedMultiStateInput._WRITABLE_ATTRS | MULTISTATE_ALARM_CONFIG_ATTRS

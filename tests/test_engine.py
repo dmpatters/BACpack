@@ -26,7 +26,7 @@ from bacpack import timeutil
 from bacpack.device_process import _bind_error_message
 from bacpack.engine import EngineError, EngineManager, _save_off_loop
 from bacpack.models import Device, DeviceRuntime, get_or_create_settings
-from tests.fakes import FakeProcess
+from tests.fakes import FAKE_PID_BASE, FakeProcess
 from tests.loop_gap import assert_waited_off_the_loop, run_while_locked
 
 _ENGINE_FILE = os.path.normcase(engine_module.__file__)
@@ -72,7 +72,7 @@ async def _mark_running(session_factory, device_id: int) -> None:
     with session_factory() as session:
         device = session.get(Device, device_id)
         device.runtime.process_status = "running"
-        device.runtime.process_pid = 100000 + device_id
+        device.runtime.process_pid = FAKE_PID_BASE + device_id
         session.commit()
 
 
@@ -132,7 +132,7 @@ async def test_start_succeeds_once_the_child_reports_running(session_factory):
         {
             "device_id": 1,
             "process_status": "running",
-            "process_pid": 100001,
+            "process_pid": FAKE_PID_BASE + 1,
             "process_started_at": None,
             "process_error": None,
             "port_in_use": False,
@@ -361,7 +361,10 @@ async def test_start_allows_two_devices_with_different_bind_addresses(session_fa
 
 
 @pytest.mark.asyncio
-async def test_stop_requests_a_graceful_shutdown_and_waits_for_it(session_factory):
+async def test_stop_requests_a_graceful_shutdown_and_waits_for_it(session_factory, monkeypatch):
+    # Short, so a stop that never reaches the child fails here instead of
+    # passing after the real grace period.
+    monkeypatch.setattr(engine_module, "STOP_GRACE_SECONDS", 1.0)
     with session_factory() as session:
         device = Device(id=1, name="D")
         session.add(device)
@@ -394,6 +397,7 @@ async def test_stop_requests_a_graceful_shutdown_and_waits_for_it(session_factor
 
     await engine.stop(1)
     assert not engine.is_running(1)
+    assert processes[1].terminated is False  # the child left on its own: no signal was needed
     with session_factory() as session:
         device = session.get(Device, 1)
         assert device.runtime.process_status == "stopped"
@@ -545,7 +549,8 @@ async def test_stop_of_a_device_that_is_not_running_is_a_no_op(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_restart_stops_then_starts_the_same_device(session_factory):
+async def test_restart_stops_then_starts_the_same_device(session_factory, monkeypatch):
+    monkeypatch.setattr(engine_module, "STOP_GRACE_SECONDS", 1.0)
     with session_factory() as session:
         device = Device(id=1, name="D")
         session.add(device)
@@ -600,6 +605,7 @@ async def test_restart_stops_then_starts_the_same_device(session_factory):
     asyncio.ensure_future(honor_lifecycle_after_restart())
     await engine.restart(1)
     assert engine.is_running(1)
+    assert old_process.terminated is False  # it left on the "stopping" request alone
 
 
 @pytest.mark.asyncio
@@ -856,6 +862,46 @@ async def test_reattach_survives_a_clock_step(session_factory, monkeypatch):
         assert session.get(Device, 1).runtime.process_status == "running"
 
 
+def _reused_pid_row(session_factory, *, boot_id=None, since_boot=None):
+    """A "running" row whose pid is alive (this process) but recorded with a
+    start time an hour off: a pid another process has since been given."""
+    with session_factory() as session:
+        device = Device(id=1, name="D")
+        device.runtime.process_status = "running"
+        device.runtime.process_pid = os.getpid()
+        device.runtime.process_started_at = _an_hour_off()
+        device.runtime.process_boot_id = boot_id
+        device.runtime.process_started_since_boot = since_boot
+        session.add(device)
+        session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boot_columns", [(None, None), ("boot-B", 1234.5)])
+async def test_reattach_does_not_adopt_a_live_process_that_reused_the_pid(session_factory, monkeypatch, boot_columns):
+    _fake_linux_identity(monkeypatch)  # this boot is "boot-A"
+    _reused_pid_row(session_factory, boot_id=boot_columns[0], since_boot=boot_columns[1])
+    engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
+
+    await engine.reattach_running_devices()
+
+    assert not engine.is_running(1)  # a Stop would otherwise terminate an unrelated process
+    status, resume, _error = _runtime(session_factory, 1)
+    assert (status, resume) == ("stopped", True)
+
+
+@pytest.mark.asyncio
+async def test_health_check_does_not_adopt_a_live_process_that_reused_the_pid(session_factory, monkeypatch):
+    _fake_linux_identity(monkeypatch)
+    engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
+    _reused_pid_row(session_factory)
+
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
+
+    assert not engine.is_running(1)
+    assert _runtime(session_factory, 1)[0] == "crashed"
+
+
 @pytest.mark.asyncio
 async def test_health_check_marks_a_dead_process_crashed(session_factory, monkeypatch):
     import bacpack.engine as engine_module
@@ -869,20 +915,21 @@ async def test_health_check_marks_a_dead_process_crashed(session_factory, monkey
 
     processes: dict = {}
 
+    started = asyncio.Event()
+
     async def flip_to_running_then_die():
         while 1 not in processes:
             await asyncio.sleep(0)
         await _mark_running(session_factory, 1)
-        await asyncio.sleep(0.02)
+        await started.wait()  # start() has seen "running"
         processes[1].alive = False  # simulates an unexpected crash, no self-report
 
     asyncio.ensure_future(flip_to_running_then_die())
     engine = EngineManager(session_factory, process_factory=_factory(processes), db_path="db.sqlite")
     await engine.start(1)
+    started.set()
 
-    health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
-    await asyncio.sleep(0.1)
-    health_check.cancel()
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     with session_factory() as session:
         device = session.get(Device, 1)
@@ -906,6 +953,8 @@ async def test_health_check_folds_a_left_over_pending_clock_offset_when_marking_
 
     processes: dict = {}
 
+    started = asyncio.Event()
+
     async def flip_to_running_set_pending_then_die():
         while 1 not in processes:
             await asyncio.sleep(0)
@@ -913,16 +962,15 @@ async def test_health_check_folds_a_left_over_pending_clock_offset_when_marking_
         with session_factory() as session:
             session.get(Device, 1).runtime.pending_clock_offset = -600.0
             session.commit()
-        await asyncio.sleep(0.02)
+        await started.wait()  # start() has seen "running"
         processes[1].alive = False  # simulates an unexpected crash, no self-report
 
     asyncio.ensure_future(flip_to_running_set_pending_then_die())
     engine = EngineManager(session_factory, process_factory=_factory(processes), db_path="db.sqlite")
     await engine.start(1)
+    started.set()
 
-    health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
-    await asyncio.sleep(0.1)
-    health_check.cancel()
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     with session_factory() as session:
         device = session.get(Device, 1)
@@ -1126,11 +1174,13 @@ async def test_health_check_restarts_a_device_that_marked_itself_reinitializing(
         processes[device_id] = process
         return process
 
+    started = asyncio.Event()
+
     async def simulate_reinitialize():
         while 1 not in processes:
             await asyncio.sleep(0)
         await _mark_running(session_factory, 1)
-        await asyncio.sleep(0.1)  # Allow startup to complete and detect "running"
+        await started.wait()  # start() has seen "running"
         with session_factory() as session:
             device = session.get(Device, 1)
             device.runtime.process_status = "reinitializing"
@@ -1143,6 +1193,7 @@ async def test_health_check_restarts_a_device_that_marked_itself_reinitializing(
     asyncio.ensure_future(simulate_reinitialize())
     engine = EngineManager(session_factory, process_factory=factory, db_path="db.sqlite")
     await engine.start(1)
+    started.set()
     assert spawn_count == 1
 
     health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
@@ -1187,20 +1238,21 @@ async def test_health_check_still_marks_a_real_crash_crashed_not_reinitializing(
         processes[device_id] = process
         return process
 
+    started = asyncio.Event()
+
     async def flip_to_running_then_die():
         while 1 not in processes:
             await asyncio.sleep(0)
         await _mark_running(session_factory, 1)
-        await asyncio.sleep(0.02)
+        await started.wait()  # start() has seen "running"
         processes[1].alive = False
 
     asyncio.ensure_future(flip_to_running_then_die())
     engine = EngineManager(session_factory, process_factory=factory, db_path="db.sqlite")
     await engine.start(1)
+    started.set()
 
-    health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
-    await asyncio.sleep(0.1)
-    health_check.cancel()
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     assert spawn_count == 1  # no respawn
     with session_factory() as session:
@@ -1309,9 +1361,7 @@ async def test_health_check_marks_a_failed_reinitialize_respawn_crashed(session_
         session.commit()
     processes[2].alive = False
 
-    health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
-    await asyncio.sleep(0.15)
-    health_check.cancel()
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 2), what="the crash mark")
 
     assert spawns == [2, 1]  # the failed respawn never reached a spawn
     with session_factory() as session:
@@ -1388,9 +1438,7 @@ async def test_health_check_marks_a_respawn_failing_with_any_error_crashed(sessi
         session.commit()
     processes[1].alive = False
 
-    health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
-    await asyncio.sleep(0.1)
-    health_check.cancel()
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     with session_factory() as session:
         device = session.get(Device, 1)
@@ -1438,7 +1486,7 @@ def _running_row(session_factory, pid, started_at):
 async def _one_health_check_pass(engine, until=None, what="the health check's result"):
     """Runs the health check; with `until`, waits for that condition (a pass
     that writes in steps can still be mid-way after a fixed sleep on a loaded
-    machine), otherwise a fixed 0.1 s."""
+    machine). Without it, a fixed 0.1 s: only for a test that expects nothing to change."""
     health_check = asyncio.ensure_future(engine.run_health_check_task(interval_seconds=0.01))
     try:
         if until is None:
@@ -1458,7 +1506,7 @@ async def test_health_check_adopts_a_running_child_it_is_not_tracking(session_fa
     real_started_at = dt.datetime.fromtimestamp(psutil.Process(os.getpid()).create_time(), tz=dt.timezone.utc)
     _running_row(session_factory, os.getpid(), real_started_at)  # the child wrote "running" late
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: engine.is_running(1), what="the adoption")
 
     assert engine.is_running(1)
     with session_factory() as session:
@@ -1472,7 +1520,7 @@ async def test_health_check_marks_an_untracked_running_row_with_no_process_crash
     engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
     _running_row(session_factory, 2**30 - 1, dt.datetime.now(dt.timezone.utc))
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     assert not engine.is_running(1)
     with session_factory() as session:
@@ -1487,10 +1535,19 @@ async def test_health_check_leaves_a_device_mid_start_alone(session_factory):
 
     engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
     _running_row(session_factory, 2**30 - 1, dt.datetime.now(dt.timezone.utc))
+    # One idle crashed device on each side of device 1, so one comes after it
+    # whatever order the pass reads the rows in.
+    _add_gone_running_device(session_factory, 0)
+    _add_gone_running_device(session_factory, 2)
     lock = engine._lock_for(1)
     await lock.acquire()  # a start() in progress holds it
     try:
-        await _one_health_check_pass(engine)
+        # A pass that waited on device 1's lock would never get to the one after it.
+        await _one_health_check_pass(
+            engine,
+            until=lambda: _crashed(session_factory, engine, 0) and _crashed(session_factory, engine, 2),
+            what="the crash marks of devices 0 and 2",
+        )
     finally:
         lock.release()
 
@@ -1557,6 +1614,40 @@ async def test_a_failed_start_folds_a_clock_change_made_while_starting(session_f
         device = session.get(Device, 1)
         assert device.runtime.pending_clock_offset is None
         assert device.clock_offset_seconds == 1800.0
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_child_leaves_cleanly_folds_a_clock_change_made_meanwhile(session_factory, monkeypatch):
+    """The child exits with its row at "stopped" (not "starting", which is
+    marked crashed and folds there): the pending clock change still has no
+    child to apply it."""
+    monkeypatch.setattr(engine_module, "STARTUP_POLL_INTERVAL_SECONDS", 0.01)
+    with session_factory() as session:
+        session.add(Device(id=1, name="D"))
+        get_or_create_settings(session).bind_address = "127.0.0.1/8"
+        session.commit()
+
+    processes: dict = {}
+
+    async def clock_change_then_leave():
+        while 1 not in processes:
+            await asyncio.sleep(0)
+        with session_factory() as session:
+            runtime = session.get(Device, 1).runtime
+            runtime.pending_clock_offset = 900.0
+            runtime.process_status = "stopped"
+            session.commit()
+        processes[1].alive = False
+
+    asyncio.ensure_future(clock_change_then_leave())
+    engine = EngineManager(session_factory, process_factory=_factory(processes), db_path="db.sqlite")
+    with pytest.raises(EngineError):
+        await engine.start(1)
+
+    with session_factory() as session:
+        device = session.get(Device, 1)
+        assert device.runtime.pending_clock_offset is None
+        assert device.clock_offset_seconds == 900.0
 
 
 def _add_device(session_factory, device_id, *, bind="127.0.0.1/8", status="stopped", resume=False):
@@ -1845,6 +1936,17 @@ async def test_a_child_that_stops_itself_during_startup_keeps_its_own_status(ses
     assert _runtime(session_factory, 1)[0] == "stopped"
 
 
+def _add_gone_running_device(session_factory, device_id):
+    """An untracked "running" row whose process is gone: the health check marks it crashed."""
+    with session_factory() as session:
+        device = Device(id=device_id, name=f"D{device_id}")
+        device.runtime.process_status = "running"
+        device.runtime.process_pid = 2**30 - 1
+        device.runtime.process_started_at = dt.datetime.now(dt.timezone.utc)
+        session.add(device)
+        session.commit()
+
+
 def _starting_row(session_factory, pid, started_at):
     with session_factory() as session:
         device = Device(id=1, name="D")
@@ -1888,7 +1990,7 @@ async def test_health_check_marks_an_untracked_starting_row_with_no_process_cras
     engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
     _starting_row(session_factory, 2**30 - 1, dt.datetime.now(dt.timezone.utc))
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     status, _resume, error = _runtime(session_factory, 1)
     assert status == "crashed"
@@ -1899,10 +2001,16 @@ async def test_health_check_marks_an_untracked_starting_row_with_no_process_cras
 async def test_health_check_leaves_a_starting_row_alone_while_its_start_holds_the_lock(session_factory):
     engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
     _starting_row(session_factory, None, None)
+    _add_gone_running_device(session_factory, 0)  # one on each side of device 1: see the test above
+    _add_gone_running_device(session_factory, 2)
     lock = engine._lock_for(1)
     await lock.acquire()
     try:
-        await _one_health_check_pass(engine)
+        await _one_health_check_pass(
+            engine,
+            until=lambda: _crashed(session_factory, engine, 0) and _crashed(session_factory, engine, 2),
+            what="the crash marks of devices 0 and 2",
+        )
     finally:
         lock.release()
 
@@ -1917,7 +2025,7 @@ async def test_health_check_marks_a_reattached_starting_device_that_died_crashed
     await engine.reattach_running_devices()
     engine.processes[1] = FakeProcess("db.sqlite", 1)  # the reattached child, now dead
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     assert not engine.is_running(1)
     assert _runtime(session_factory, 1)[0] == "crashed"
@@ -2000,6 +2108,15 @@ async def _until(condition, what: str, seconds: float = 5.0) -> None:
         if time.monotonic() > deadline:
             pytest.fail(f"timed out waiting for {what}")
         await asyncio.sleep(0.01)
+
+
+def _crashed(session_factory, engine, device_id: int) -> bool:
+    """The health check's whole crash handling is done: the row saved (status,
+    error, pid and a folded clock change in one commit), then the device untracked."""
+    with session_factory() as session:
+        runtime = session.get(Device, device_id).runtime
+        saved = runtime.process_status == "crashed" and runtime.pending_clock_offset is None
+    return saved and device_id not in engine.processes
 
 
 def _status(session_factory, device_id: int) -> str:
@@ -2264,7 +2381,7 @@ async def test_a_waiting_child_that_reports_running_is_adopted_by_the_health_che
     await engine.reattach_running_devices()
     _child_reports_running(session_factory)
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: engine.is_running(1), what="the adoption")
 
     assert engine.is_running(1)
     assert _runtime(session_factory, 1)[0] == "running"
@@ -2299,7 +2416,11 @@ async def test_when_the_wait_ends_in_a_health_pass_the_device_is_restarted(sessi
     engine._grace_until = time.monotonic() - 1
     flip = asyncio.ensure_future(_flip_to_running_when_spawned(session_factory, processes))
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(
+        engine,
+        until=lambda: _status(session_factory, 1) == "running" and not engine._unjudged,
+        what="the restart",
+    )
     flip.cancel()  # still waiting for a spawn that never came: the assertions say so
 
     assert list(processes) == [1]
@@ -2329,7 +2450,7 @@ async def test_a_pidless_starting_row_first_seen_after_the_wait_is_crashed_as_be
         session_factory, process_factory=_factory({}), db_path="db.sqlite", startup_grace_seconds=0
     )
 
-    await _one_health_check_pass(engine)
+    await _one_health_check_pass(engine, until=lambda: _crashed(session_factory, engine, 1), what="the crash mark")
 
     assert _runtime(session_factory, 1)[0] == "crashed"
 

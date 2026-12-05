@@ -130,7 +130,24 @@ describe("ObjectDetail live values", () => {
   });
 
   it("has no priority array column for an input", async () => {
+    // A reply with a priority array, so a column mounted for an input would show.
+    vi.mocked(liveApi.object).mockResolvedValue({
+      object_id: 5,
+      object_type: "analog-input",
+      instance: 1,
+      present_value: 4242,
+      priority_array: Array(16).fill(null),
+      controlling_priority: null,
+      relinquish_default: 0,
+      status_flags: [],
+      event_state: "normal",
+      reliability: null,
+      out_of_service: false,
+      read_at: "2026-10-16T10:48:02+00:00",
+    });
     await renderFor("analog-input");
+    // The live reply has arrived and rendered in the readout, so a column would be showing by now.
+    expect(await within(screen.getByRole("region", { name: "Live values" })).findByText(/4242/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Priority array", { selector: "aside" })).not.toBeInTheDocument();
   });
 });

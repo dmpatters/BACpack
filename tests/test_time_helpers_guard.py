@@ -14,7 +14,8 @@ _EXEMPT = {_SRC / "timeutil.py", _SRC / "device_clock.py"}
 
 _DATETIME_CALLS = {"now", "utcnow", "fromtimestamp", "utcfromtimestamp"}
 _BACNET_DATE_TYPES = {"Date", "DateTime", "Time"}
-_TIME_FUNCS = {"time", "localtime", "gmtime", "mktime"}
+_TIME_FUNCS = {"time", "time_ns", "localtime", "gmtime", "mktime", "strftime", "ctime", "asctime"}
+_DATE_CALLS = {"today", "fromtimestamp"}
 
 
 def _bare_hint(name: str) -> str:
@@ -73,11 +74,22 @@ def raw_time_uses(source: str) -> list:
             expr = expr.value
         return isinstance(expr, ast.Name) and expr.id in bacpypes3_modules
 
+    def is_wildcard_tuple(expr) -> bool:
+        return isinstance(expr, ast.Tuple) and any(isinstance(e, ast.Constant) and e.value == 255 for e in expr.elts)
+
+    # A name assigned a tuple holding 255 and passed on is the same wildcard.
+    wildcard_variables = {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and is_wildcard_tuple(node.value)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
     def has_wildcard_tuple(call) -> bool:
-        return bool(
-            call.args
-            and isinstance(call.args[0], ast.Tuple)
-            and any(isinstance(e, ast.Constant) and e.value == 255 for e in call.args[0].elts)
+        return any(
+            is_wildcard_tuple(arg) or (isinstance(arg, ast.Name) and arg.id in wildcard_variables)
+            for arg in [*call.args[:1], *(k.value for k in call.keywords)]
         )
 
     called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
@@ -86,6 +98,10 @@ def raw_time_uses(source: str) -> list:
         if isinstance(node, ast.Attribute) and id(node) not in called:
             if node.attr in _TIME_FUNCS and isinstance(node.value, ast.Name) and node.value.id in time_modules:
                 found.append((node.lineno, f"time.{node.attr} -- {_bare_hint(node.attr)}"))
+            elif node.attr in _DATETIME_CALLS | _DATE_CALLS and (
+                is_datetime_class(node.value) or is_date_class(node.value)
+            ):
+                found.append((node.lineno, f"{node.attr} as a bare reference -- use timeutil"))
         elif isinstance(node, ast.Name) and id(node) not in called and node.id in time_funcs:
             found.append((node.lineno, f"time.{node.id} -- {_bare_hint(node.id)}"))
         if isinstance(node, ast.Call):
@@ -115,6 +131,11 @@ def raw_time_uses(source: str) -> list:
             isinstance(node, ast.BinOp)
             and isinstance(node.op, (ast.Add, ast.Sub))
             and any(isinstance(side, ast.Constant) and side.value == 1900 for side in (node.left, node.right))
+        ) or (
+            isinstance(node, ast.AugAssign)
+            and isinstance(node.op, (ast.Add, ast.Sub))
+            and isinstance(node.value, ast.Constant)
+            and node.value.value == 1900
         ):
             found.append((node.lineno, "year +/- 1900 -- use timeutil.bacnet_year/python_year"))
     return found
@@ -154,9 +175,23 @@ def test_scan_catches_each_raw_primitive():
         "w = localtime()\n"  # 30
         "x = _time.time\n"  # 31: a bare reference (e.g. a default clock)
         "y = clock or time\n"  # 32: the from-imported function, uncalled
+        "z = dict(default=dt.datetime.utcnow)\n"  # 33: a bare reference
+        "year -= 1900\n"  # 34
+        "year += 1900\n"  # 35
+        "ab = Date(date=(255, 1, 1, 255))\n"  # 36: by keyword
+        "wild = (255, 255, 255, 255)\n"  # 37
+        "ac = Date(wild)\n"  # 38: through a variable
+        "ad = _time.time_ns()\n"  # 39
+        "ae = _time.strftime('%Y')\n"  # 40
+        "af = _time.ctime()\n"  # 41
+        "ag = _time.asctime()\n"  # 42
+        "ah = Date((1, 2, 3, 4))\n"  # 43: no wildcard, allowed
+        "ai = dt.datetime.fromtimestamp\n"  # 44: a bare reference
+        "year *= 1900\n"  # 45: not an offset, allowed
     )
     assert sorted(line for line, _ in raw_time_uses(source)) == [
-        7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 24, 25, 26, 28, 30, 31, 32
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 24, 25, 26, 28, 30, 31, 32,
+        33, 34, 35, 36, 38, 39, 40, 41, 42, 44,
     ]
 
 

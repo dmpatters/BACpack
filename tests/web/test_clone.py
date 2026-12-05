@@ -458,3 +458,11 @@ def test_create_does_not_reload_the_result_under_the_write_locks(running_device,
     assert running_device.post(_create_url(done_job), json={"id": 777, "name": "Clone"}).status_code == 201
     after = statements[statements.index("-- LOCKED"):]
     assert _loads_a_result(after) == []
+
+
+def test_plan_and_create_refuse_a_name_another_device_has(running_device, done_job):
+    taken = running_device.get("/api/devices/599001").json()["name"]
+    plan = running_device.post(_plan_url(done_job), json={"id": 777, "name": taken}).json()["plan"]
+    assert plan["problem"] == f"a device named {taken!r} already exists"
+    r = running_device.post(_create_url(done_job), json={"id": 777, "name": taken})
+    assert r.status_code == 409 and "already exists" in r.json()["detail"]

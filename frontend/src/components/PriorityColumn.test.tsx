@@ -77,8 +77,15 @@ describe("PriorityColumn", () => {
 
   it("renders nothing for a reply with no priority array", async () => {
     vi.mocked(liveApi.object).mockResolvedValue({ ...LIVE, priority_array: null });
-    renderColumn();
-    await vi.waitFor(() => expect(liveApi.object).toHaveBeenCalled());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PriorityColumn deviceId={599001} obj={OBJ} />
+      </QueryClientProvider>
+    );
+    // The component also renders nothing while loading: wait until the reply is in and rendered.
+    await vi.waitFor(() => expect(client.getQueryCache().getAll().map((q) => q.state.status)).toEqual(["success"]));
+    await act(async () => {});
     expect(screen.queryByRole("list", { name: /priority slots/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Priority array")).not.toBeInTheDocument();
   });

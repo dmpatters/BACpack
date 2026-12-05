@@ -295,6 +295,7 @@ def test_import_time_swaps_are_installed():
     assert upstream_schedule.match_date_range is bacpypes3_compat._match_date_range_with_wildcards
     assert upstream_schedule.Null is bacpypes3_compat._ScheduleNull
     assert upstream_event.TimeStamp is bacpypes3_compat._DateTimeStamp
+    assert upstream_event.EventAlgorithm._execute is bacpypes3_compat._execute_without_fault_algorithm
     assert upstream_object.Object.propertyList.fget is bacpypes3_compat._property_list_without_required
     assert upstream_object.inspect.getattr_static is bacpypes3_compat.getattr_static
     assert upstream_object.inspect.iscoroutinefunction is inspect.iscoroutinefunction
@@ -310,6 +311,7 @@ def test_swaps_are_in_place_in_a_fresh_process_that_imports_object_builder():
         "assert s.Null.__module__ == 'bacpack.bacpypes3_compat', s.Null\n"
         "assert e.TimeStamp.__module__ == 'bacpack.bacpypes3_compat', e.TimeStamp\n"
         "assert e.EventAlgorithm.send_notifications.__module__ == 'bacpack.bacpypes3_compat', e.EventAlgorithm.send_notifications\n"
+        "assert e.EventAlgorithm._execute.__module__ == 'bacpack.bacpypes3_compat', e.EventAlgorithm._execute\n"
         "import bacpypes3.local.object as o\n"
         "assert o.Object.propertyList.fget.__module__ == 'bacpack.bacpypes3_compat', o.Object.propertyList\n"
         "assert o.inspect.getattr_static.__module__ == 'bacpack.bacpypes3_compat', o.inspect\n"
@@ -589,14 +591,18 @@ _SRC = pathlib.Path(bacpack.__file__).parent
 _BOUNDARY = _SRC / "bacpypes3_compat.py"
 
 # BACpack's own attributes whose names also happen to appear somewhere in
-# bacpypes3's source. Each is on a BACpack class with no such upstream
-# attribute, so it isn't a reach-in. Add to this only after checking that.
+# bacpypes3's source, keyed by the module that uses them (path under src/bacpack):
+# a name allowed in one module is still a reach-in in every other. Each is on a
+# BACpack class with no such upstream attribute. Add to this only after checking that.
 BACPACK_OWN_NAMES = {
-    "_dcc_enable_handle",  # LoggingApplication's DCC timer; Application doesn't include upstream's DCC service
-    "_key",  # bacnet_client's binding key helper
-    "_log",  # bacnet_client's traffic logger helper
-    "_requests",  # client_requests' in-flight task set
-    "_run",  # client_requests' task body
+    # LoggingApplication's DCC timer; Application doesn't include upstream's DCC service
+    ("application.py", "_dcc_enable_handle"),
+    ("bacnet_client.py", "_key"),  # the binding key helper
+    ("bacnet_client.py", "_log"),  # the traffic logger helper
+    ("client_requests.py", "_requests"),  # the in-flight task set
+    ("client_requests.py", "_run"),  # the task body
+    ("history_writer.py", "_run"),  # the writer thread's body
+    ("trending.py", "_run"),  # the retention task's body
 }
 
 
@@ -607,8 +613,13 @@ def _bacpypes3_private_names() -> set:
     return {name for name in names if not name.startswith("__")}
 
 
-def reach_ins(source: str, private: set) -> list:
-    """(line, what) for each bacpypes3 reach-in in one module's source.
+_ATTRIBUTE_NAME_CALLS = {"getattr", "hasattr", "setattr", "delattr"}
+_ATTRIBUTE_NAME_METHODS = {"getattr_static", "__getattribute__", "__setattr__", "__delattr__"}
+
+
+def reach_ins(source: str, private: set, module: str = "") -> list:
+    """(line, what) for each bacpypes3 reach-in in one module's source. `module`
+    is its path under src/bacpack, for BACPACK_OWN_NAMES.
     Not caught: vars(obj)[...] (can't be told from ordinary code without
     type information; an accepted gap)."""
     tree = ast.parse(source)
@@ -623,32 +634,65 @@ def reach_ins(source: str, private: set) -> list:
             for alias in node.names:
                 bound = alias.asname or alias.name
                 (bacpypes3_classes if alias.name[:1].isupper() else bacpypes3_modules).add(bound)
-    found = []
 
     def root_name(expr):
         while isinstance(expr, ast.Attribute):
             expr = expr.value
         return expr.id if isinstance(expr, ast.Name) else None
 
+    # A plain alias (x = bacpypes3.local.event; y = x) is the same module or class.
+    assignments = [
+        (target.id, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name) and isinstance(node.value, (ast.Name, ast.Attribute))
+    ]
+    grown = True
+    while grown:
+        grown = False
+        for name, value in assignments:
+            root = root_name(value)
+            for known in (bacpypes3_modules, bacpypes3_classes):
+                if root in known and name not in known:
+                    known.add(name)
+                    grown = True
+
+    def own(name):
+        return (module, name) in BACPACK_OWN_NAMES
+
+    def private_name(node):
+        return isinstance(node, ast.Constant) and node.value in private and not own(node.value)
+
+    found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if node.attr in private and node.attr not in BACPACK_OWN_NAMES:
+            if node.attr in private and not own(node.attr):
                 found.append((node.lineno, f"attribute {node.attr}"))
-            if isinstance(node.ctx, ast.Store) and root_name(node.value) in bacpypes3_modules:
-                found.append((node.lineno, f"assignment to {ast.unparse(node)}"))
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if not isinstance(node.ctx, ast.Load) and root_name(node.value) in bacpypes3_modules | bacpypes3_classes:
+                kind = "assignment to" if isinstance(node.ctx, ast.Store) else "deletion of"
+                found.append((node.lineno, f"{kind} {ast.unparse(node)}"))
+        elif isinstance(node, ast.Subscript):
+            if isinstance(node.value, ast.Attribute) and node.value.attr == "__dict__" and private_name(node.slice):
+                found.append((node.lineno, f"__dict__[{ast.unparse(node.slice)}]"))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            callee = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
             if (
-                node.func.id in ("getattr", "hasattr", "setattr")
-                and len(node.args) >= 2
-                and isinstance(node.args[1], ast.Constant)
-                and node.args[1].value in private
-                and node.args[1].value not in BACPACK_OWN_NAMES
+                (isinstance(func, ast.Name) and callee in _ATTRIBUTE_NAME_CALLS)
+                or (isinstance(func, ast.Attribute) and callee in _ATTRIBUTE_NAME_METHODS)
             ):
-                found.append((node.lineno, f"{node.func.id} {node.args[1].value}"))
-            if node.func.id == "setattr" and node.args and root_name(node.args[0]) in bacpypes3_modules:
-                found.append((node.lineno, f"setattr on {ast.unparse(node.args[0])}"))
+                named = node.args[1] if len(node.args) >= 2 else None
+                named = named or next((k.value for k in node.keywords if k.arg == "name"), None)
+                if private_name(named):
+                    found.append((node.lineno, f"{callee} {named.value}"))
+                if callee in ("setattr", "delattr") and node.args and root_name(node.args[0]) in (
+                    bacpypes3_modules | bacpypes3_classes
+                ):
+                    found.append((node.lineno, f"{callee} on {ast.unparse(node.args[0])}"))
             if (
-                node.func.id == "super"
+                isinstance(func, ast.Name)
+                and func.id == "super"
                 and node.args
                 and isinstance(node.args[0], ast.Name)
                 and node.args[0].id in bacpypes3_classes
@@ -674,8 +718,52 @@ def test_scan_catches_each_kind_of_reach_in():
         "other.thing.attr = 1\n"  # 13: not bacpypes3, allowed
         "setattr(obj, 'public', 1)\n"  # 14: not a module, allowed
     )
-    found = reach_ins(source, {"_property_monitors", "_app", "_dcc_enable_handle"})
+    private = {"_property_monitors", "_app", "_dcc_enable_handle"}
+    found = reach_ins(source, private, "application.py")
     assert sorted(line for line, _ in found) == [3, 4, 5, 6, 9, 10, 12]
+
+
+def test_an_own_name_is_exempt_only_in_its_own_module():
+    source = "z = self._dcc_enable_handle\nsetattr(self, '_dcc_enable_handle', None)\n"
+    private = {"_dcc_enable_handle"}
+    assert reach_ins(source, private, "application.py") == []
+    assert [line for line, _ in reach_ins(source, private, "device_process.py")] == [1, 2]
+    assert [line for line, _ in reach_ins(source, private)] == [1, 2]
+
+
+def test_every_own_name_exemption_is_used_in_its_module():
+    private = _bacpypes3_private_names()
+    for module, name in sorted(BACPACK_OWN_NAMES):
+        source = (_SRC / module).read_text(encoding="utf-8")
+        assert f".{name}" in source or f"'{name}'" in source or f'"{name}"' in source, (module, name)
+        assert name in private, (module, name)
+
+
+def test_scan_catches_the_class_store_alias_and_string_callable_shapes():
+    source = "\n".join([
+        "from bacpypes3.app import Application",  # 1
+        "Application.indication = f",  # 2: a class store, the shape of BACpack's own swaps
+        "setattr(Application, 'indication', f)",  # 3
+        "import bacpypes3.local.event",  # 4
+        "x = bacpypes3.local.event",  # 5
+        "x.TimeStamp = f",  # 6: through an alias
+        "y = x",  # 7
+        "y.Other = f",  # 8: an alias of an alias
+        "delattr(obj, '_app')",  # 9
+        "getattr(obj, name='_app')",  # 10
+        "inspect.getattr_static(obj, '_app')",  # 11
+        "object.__getattribute__(obj, '_app')",  # 12
+        "obj.__dict__['_app']",  # 13
+        "del x.Attr",  # 14
+        "delattr(Application, 'indication')",  # 15
+        "self.indication = f",  # 16: an instance attribute, allowed
+        "z = other",  # 17
+        "z.thing = 1",  # 18: not bacpypes3, allowed
+        "getattr(obj, 'public')",  # 19: allowed
+        "obj.__dict__['public']",  # 20: allowed
+    ])
+    found = reach_ins(source, {"_app"}, "x.py")
+    assert sorted(line for line, _ in found) == [2, 3, 6, 8, 9, 10, 11, 12, 13, 14, 15]
 
 
 def test_no_bacpypes3_reach_ins_outside_the_boundary():
@@ -684,7 +772,7 @@ def test_no_bacpypes3_reach_ins_outside_the_boundary():
     for path in sorted(_SRC.rglob("*.py")):
         if path == _BOUNDARY:
             continue
-        for line, what in reach_ins(path.read_text(encoding="utf-8"), private):
+        for line, what in reach_ins(path.read_text(encoding="utf-8"), private, path.relative_to(_SRC).as_posix()):
             problems.append(f"  {path.relative_to(_SRC).as_posix()}:{line}: {what}")
     problems.sort()
     assert not problems, (

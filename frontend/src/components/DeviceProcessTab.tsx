@@ -17,6 +17,8 @@ import { Columns, Field, Form, FormActions } from "./Form";
 import { ActionStatus, Loading } from "./AsyncState";
 import { differs, useDraft, useUnsavedChanges } from "./UnsavedChanges";
 
+const APPLIES_ON_START = "Bind address saved. Applies on start.";
+
 export default function DeviceProcessTab({ deviceId }: { deviceId: number }) {
   const queryClient = useQueryClient();
   const [bindSavedNote, setBindSavedNote] = useState("");
@@ -47,14 +49,14 @@ export default function DeviceProcessTab({ deviceId }: { deviceId: number }) {
       setBindSavedNote(
         status?.process_status === "running"
           ? "Bind address saved."
-          : "Bind address saved. Applies on start."
+          : APPLIES_ON_START
       );
     },
   });
-  // The "applies when the device starts" note is stale once it has started.
+  // That note is stale once the device has started.
   const running = status?.process_status === "running";
   useEffect(() => {
-    if (running) setBindSavedNote((note) => (note.includes("applies when the device starts") ? "" : note));
+    if (running) setBindSavedNote((note) => (note === APPLIES_ON_START ? "" : note));
   }, [running]);
 
   if (!status) return <Loading what="process status" />;

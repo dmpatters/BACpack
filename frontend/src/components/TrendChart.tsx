@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useState } from "react";
 import type { TrendRangeDTO } from "../api/types";
 import Button from "./Button";
 import { TableFrame } from "./DataTable";
@@ -15,20 +15,21 @@ const RIGHT = 72; // room for the latest value's label
 
 const iso = (t: number) => new Date(t * 1000).toISOString();
 
-// The element's width, kept current; jsdom (no ResizeObserver, no layout)
-// gets the fallback.
-export function useElementWidth(ref: RefObject<HTMLElement>, fallback = MIN_CHART_WIDTH): number {
+// The width of the element the returned ref is set on, kept current. A
+// callback ref, so an element unmounted and mounted again is observed anew.
+// jsdom (no ResizeObserver, no layout) gets the fallback.
+export function useElementWidth<T extends HTMLElement>(fallback = MIN_CHART_WIDTH): [(el: T | null) => void, number] {
+  const [el, setEl] = useState<T | null>(null);
   const [width, setWidth] = useState(fallback);
   useEffect(() => {
-    const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width > 0) setWidth(entry.contentRect.width);
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ref]);
-  return width;
+  }, [el]);
+  return [setEl, width];
 }
 
 interface Level {
@@ -59,8 +60,8 @@ export default function TrendChart({
   format: (v: number) => string;
 }) {
   const titleId = useId();
-  const plotRef = useRef<HTMLDivElement>(null);
-  const width = Math.max(useElementWidth(plotRef), MIN_CHART_WIDTH);
+  const [plotRef, plotWidth] = useElementWidth<HTMLDivElement>();
+  const width = Math.max(plotWidth, MIN_CHART_WIDTH);
   const [asTable, setAsTable] = useState(false);
   const [active, setActive] = useState<number | null>(null);
 

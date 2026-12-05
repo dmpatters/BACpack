@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { PlanChangedError, objectsApi, type EdeImportOptions } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, objectsApi, type EdeImportOptions } from "../api/endpoints";
 import type { CsvImportPlan } from "../api/types";
 import Button from "./Button";
 import Callout from "./Callout";
@@ -48,14 +48,31 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
     vars.texts === latest.current.stateTexts &&
     vars.mode === latest.current.mode &&
     vars.device === latest.current.edeDevice;
+  // Clears the inputs whose file changed on disk, so picking the same file
+  // again fires a change; the error stays on screen until then.
+  const forgetChanged = (err: unknown) => {
+    if (!(err instanceof FileChangedError)) return;
+    setPlan(null);
+    if (err.fields.includes("file")) {
+      setFile(null);
+      setEdeDevice(undefined);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+    if (err.fields.includes("state_texts")) {
+      setStateTexts(null);
+      if (textsInputRef.current) textsInputRef.current.value = "";
+    }
+  };
   const preview = useMutation({
     mutationFn: ({ f, device, mode: m, texts }: PreviewInputs) =>
       objectsApi.previewCsv(deviceId, f, m, ...edeArgs(texts, device)),
     onSuccess: (result, vars) => {
       if (current(vars)) setPlan(result);
     },
-    onError: (_err, vars) => {
-      if (current(vars)) setPlan(null);
+    onError: (err, vars) => {
+      if (!current(vars)) return;
+      setPlan(null);
+      forgetChanged(err);
     },
   });
   const startPreview = (f: File, device: number | undefined, options?: { onSuccess: () => void }) =>
@@ -86,6 +103,7 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
       queryClient.invalidateQueries({ queryKey: ["objects", deviceId] });
     },
     onError: (err) => {
+      forgetChanged(err);
       // The device's objects changed since the preview: show the fresh plan.
       if (err instanceof PlanChangedError && file) {
         startPreview(file, edeDevice, { onSuccess: () => setReplanned(true) });

@@ -243,6 +243,32 @@ describe("BacnetConnectorDetail", () => {
     });
   });
 
+  it("drops an array index when the edit points the mapping at another point, and keeps it otherwise", async () => {
+    const onElement = [{ ...defaultWrites[0], remote_property: "priority-array", remote_array_index: 3 }];
+    renderPage(undefined, defaultReads, defaultStatus, onElement);
+    vi.mocked(connectorsApi.writeMappings.update).mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    const writes = await screen.findByRole("table", { name: "Write mappings" });
+
+    await user.click(within(writes).getByRole("button", { name: "Edit" }));
+    let form = screen.getByRole("form", { name: "Edit write mapping" });
+    await user.clear(within(form).getByLabelText("Priority"));
+    await user.type(within(form).getByLabelText("Priority"), "11");
+    await user.click(within(form).getByRole("button", { name: "Save write mapping" }));
+    expect(vi.mocked(connectorsApi.writeMappings.update).mock.lastCall?.[2]).not.toHaveProperty("remote_array_index");
+
+    await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit write mapping" })).not.toBeInTheDocument());
+    await user.click(within(writes).getByRole("button", { name: "Edit" }));
+    form = screen.getByRole("form", { name: "Edit write mapping" });
+    await user.clear(within(form).getByLabelText("Remote property"));
+    await user.type(within(form).getByLabelText("Remote property"), "present-value");
+    await user.click(within(form).getByRole("button", { name: "Save write mapping" }));
+    expect(vi.mocked(connectorsApi.writeMappings.update).mock.lastCall?.[2]).toMatchObject({
+      remote_property: "present-value",
+      remote_array_index: null,
+    });
+  });
+
   it("keeps a half-typed add form through an edit", async () => {
     renderPage();
     const user = userEvent.setup();
@@ -624,6 +650,34 @@ describe("BacnetConnectorDetail", () => {
     const settings = await screen.findByRole("form", { name: "Settings" });
     await user.click(within(settings).getByRole("button", { name: "Save" }));
     expect(await within(settings).findByRole("alert")).toHaveTextContent("Couldn't save: remote_device_instance: out of range");
+  });
+
+  it("saves every setting, with a blank static address as null and a typed one trimmed", async () => {
+    vi.mocked(connectorsApi.update).mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderPage();
+    const settings = await screen.findByRole("form", { name: "Settings" });
+    await user.click(within(settings).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(connectorsApi.update).toHaveBeenCalledTimes(1));
+    expect(connectorsApi.update).toHaveBeenLastCalledWith(7, {
+      name: "To AHU",
+      enabled: true,
+      remote_device_instance: 1234,
+      remote_address: null,
+      poll_interval_seconds: 30,
+      timeout_seconds: 10,
+      rewrite_interval_seconds: 60,
+    });
+
+    await user.type(within(settings).getByLabelText("Static address"), " 10.0.0.9:47808 ");
+    await user.clear(within(settings).getByLabelText("Re-write every (s)"));
+    await user.type(within(settings).getByLabelText("Re-write every (s)"), "0");
+    await user.click(within(settings).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(connectorsApi.update).toHaveBeenCalledTimes(2));
+    expect(connectorsApi.update).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({ remote_address: "10.0.0.9:47808", rewrite_interval_seconds: 0 })
+    );
   });
 
   it("puts a mapping add error inside the add form", async () => {

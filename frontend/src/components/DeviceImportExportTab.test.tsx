@@ -3,15 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeviceImportExportTab from "./DeviceImportExportTab";
-import { PlanChangedError, objectsApi } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, objectsApi } from "../api/endpoints";
 import type { CsvImportPlan, EdeImportInfo } from "../api/types";
 import { expectNamedControls } from "../testing/controls";
 import { columnOf, inSettingsColumn } from "../testing/columns";
 
-vi.mock("../api/endpoints", () => ({
+vi.mock("../api/endpoints", async (importOriginal) => ({
   objectsApi: { previewCsv: vi.fn(), importCsv: vi.fn(), exportCsvUrl: () => "/x.csv" },
   versionApi: { get: vi.fn().mockResolvedValue({ version: "0.39.0", service: false }) },
   PlanChangedError: class extends Error {},
+  FileChangedError: (await importOriginal<typeof import("../api/endpoints")>()).FileChangedError,
 }));
 
 const edeInfo = (device: number | null, devices = [{ instance: 1000, name: "Boiler", object_count: 4 }]): EdeImportInfo => ({
@@ -345,6 +346,39 @@ describe("DeviceImportExportTab preview in flight", () => {
     await user.upload(screen.getByLabelText("CSV file"), new File(["y"], "other.csv", { type: "text/csv" }));
 
     await act(async () => land(merged));
+    expect(screen.queryByRole("group", { name: "Plan" })).not.toBeInTheDocument();
+  });
+});
+
+describe("DeviceImportExportTab file changed on disk", () => {
+  beforeEach(() => {
+    vi.mocked(objectsApi.previewCsv).mockReset();
+    vi.mocked(objectsApi.importCsv).mockReset();
+  });
+
+  it("says the file changed and clears it, so the same file can be picked again", async () => {
+    vi.mocked(objectsApi.previewCsv).mockRejectedValueOnce(new FileChangedError(["file"]));
+    const user = userEvent.setup();
+    renderTab();
+    await preview(user);
+    expect(
+      await screen.findByText(/the file changed after it was picked\. Pick it again/)
+    ).toBeInTheDocument();
+    expect((screen.getByLabelText("CSV file") as HTMLInputElement).files).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+  });
+
+  it("an import refused for a changed state texts file clears only that file and the plan", async () => {
+    vi.mocked(objectsApi.previewCsv).mockResolvedValue(edePlan());
+    vi.mocked(objectsApi.importCsv).mockRejectedValueOnce(new FileChangedError(["state_texts"]));
+    const user = userEvent.setup();
+    renderTab();
+    await user.upload(screen.getByLabelText("State texts file"), new File(["1;Off;On\n"], "states.csv"));
+    await preview(user);
+    await user.click(await screen.findByRole("button", { name: "Import" }));
+    expect(await screen.findByText(/the state texts file changed after it was picked/)).toBeInTheDocument();
+    expect((screen.getByLabelText("State texts file") as HTMLInputElement).files).toHaveLength(0);
+    expect((screen.getByLabelText("CSV file") as HTMLInputElement).files).toHaveLength(1);
     expect(screen.queryByRole("group", { name: "Plan" })).not.toBeInTheDocument();
   });
 });

@@ -212,17 +212,17 @@ def parse_settings(raw) -> dict:
     if not isinstance(raw, dict):
         raise _refuse("settings", "must be an object")
     refuse_unknown_keys(raw, SETTINGS_DEFAULTS, context="settings")
-    # A missing key is the default; null is a value: keep forever (or no soft
-    # limit), which is how the export writes it.
-    values = {key: raw[key] if key in raw else SETTINGS_DEFAULTS[key] for key in SETTINGS_DEFAULTS}
+    # Only the keys the file has: a key left out keeps the saved value. null is
+    # a value (keep forever, or no soft limit), which is how the export writes it.
+    values = dict(raw)
     # The settings API's own ranges; log_retention_days has no API, so it
     # takes the trend retention's.
     _validated(
         NetworkSettingsUpdate,
-        {"trend_retention_days": values["trend_retention_days"], "trend_soft_limit_mb": values["trend_soft_limit_mb"]},
+        {key: values[key] for key in ("trend_retention_days", "trend_soft_limit_mb") if key in values},
         "settings",
     )
-    days = values["log_retention_days"]
+    days = values.get("log_retention_days")
     if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= RETENTION_DAYS_MAX):
         raise _refuse("settings", f"log_retention_days: must be a whole number 1-{RETENTION_DAYS_MAX}, or null to keep forever")
     return values

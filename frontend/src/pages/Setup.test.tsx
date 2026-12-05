@@ -4,16 +4,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Setup from "./Setup";
 import { authApi } from "../api/endpoints";
+import { ApiError } from "../api/http";
+import { AUTH_STATE_KEY } from "../utils/useAuthState";
 
 import { inSettingsColumn } from "../testing/columns";
+import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({
   authApi: { state: vi.fn(), setup: vi.fn() },
 }));
 
-function renderSetup() {
+function renderSetup(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <Setup />
     </QueryClientProvider>
   );
@@ -30,6 +33,12 @@ describe("Setup", () => {
     renderSetup();
     expect(inSettingsColumn(screen.getByRole("heading", { name: "Set up BACpack" }))).toBe(true);
     expect(inSettingsColumn(screen.getByLabelText("Username"))).toBe(true);
+  });
+
+  it("names every control", () => {
+    renderSetup();
+    expect(document.body.querySelectorAll('input[type="password"]')).toHaveLength(2);
+    expectNamedControls(document.body);
   });
 
   it("needs matching passwords of 12 or more characters to create a login", async () => {
@@ -87,5 +96,40 @@ describe("Setup", () => {
     await user.type(screen.getByLabelText("Password again"), "a long enough password");
     await user.click(screen.getByRole("button", { name: "Create login" }));
     expect(await screen.findByText("a login mode has already been chosen")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Create login", 409, "a login mode has already been chosen"],
+    ["Create login", 401, "login required"],
+    ["Run without login", 409, "a login mode has already been chosen"],
+  ])("%s refused with %i (setup finished elsewhere) reads the auth state again", async (button, status, detail) => {
+    vi.mocked(authApi.setup).mockRejectedValue(new ApiError(detail, status));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = renderSetup(client);
+    if (button === "Create login") {
+      await user.type(screen.getByLabelText("Username"), "owner");
+      await user.type(screen.getByLabelText("Password"), "a long enough password");
+      await user.type(screen.getByLabelText("Password again"), "a long enough password");
+    } else {
+      await user.click(screen.getByRole("radio", { name: "Run without login" }));
+      await user.click(screen.getByRole("checkbox"));
+    }
+    await user.click(screen.getByRole("button", { name: button }));
+    await screen.findByText(detail);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: AUTH_STATE_KEY });
+  });
+
+  it("another refusal leaves the auth state alone", async () => {
+    vi.mocked(authApi.setup).mockRejectedValue(new ApiError("password: too short", 422));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = renderSetup(client);
+    await user.type(screen.getByLabelText("Username"), "owner");
+    await user.type(screen.getByLabelText("Password"), "a long enough password");
+    await user.type(screen.getByLabelText("Password again"), "a long enough password");
+    await user.click(screen.getByRole("button", { name: "Create login" }));
+    await screen.findByText("password: too short");
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

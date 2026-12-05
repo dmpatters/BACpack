@@ -8,7 +8,12 @@ const CONTROL_ROLES = ["textbox", "searchbox", "spinbutton", "combobox", "checkb
 export function expectNamedControls(root: HTMLElement): void {
   const controls = [
     ...CONTROL_ROLES.flatMap((role) => within(root).queryAllByRole(role)),
-    ...Array.from(root.querySelectorAll<HTMLElement>('input[type="file"], input[type="time"], input[type="date"]')),
+    // No implicit ARIA role, so the roles above miss them.
+    ...Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'input[type="file"], input[type="time"], input[type="date"], input[type="password"], input[type="datetime-local"], input[type="month"], input[type="week"]'
+      )
+    ),
   ];
   for (const control of controls) {
     const what = control.outerHTML.slice(0, 120);

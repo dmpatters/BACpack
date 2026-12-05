@@ -60,6 +60,14 @@ describe("nextMatches", () => {
     expect(nextMatches(date("*", "2", "30"), today)).toEqual([]);
     expect(nextMatches(date("2025", "12", "25"), today)).toEqual([]);
   });
+
+  it("finds a date or a range in a year past the eight-year scan", () => {
+    expect(nextMatches(date("2036", "7", "4"), today)).toEqual(["2036-07-04"]);
+    expect(nextMatches(date("2040", "*", "1"), today, 2)).toEqual(["2040-01-01", "2040-02-01"]);
+    const range: CalendarEntry = { kind: "date-range", start: "2037-03-01", end: "2037-03-02" };
+    expect(nextMatches(range, today)).toEqual(["2037-03-01", "2037-03-02"]);
+    expect(nextMatches(date("2036", "2", "30"), today)).toEqual([]);
+  });
 });
 
 describe("describeEntry", () => {

@@ -425,3 +425,66 @@ def test_device_rename_refuses_a_fixed_trend_log_name(web_client):
     assert "trend log" in r.json()["detail"]
     # The default name is no longer the log's, so it is free.
     assert web_client.put("/api/devices/599001", json={"name": "AV-1-Trend"}).status_code == 200
+
+
+# --- Device names are unique among devices (new or changed names only) -----
+
+
+def _add_device_row(web_client, device_id, name):
+    from bacpack.models import Device
+
+    with web_client.app.state.session_factory() as session:
+        session.add(Device(id=device_id, name=name, vendor_identifier=999))
+        session.commit()
+
+
+def test_create_refuses_a_name_another_device_has(web_client):
+    _create_device(web_client, 599001, "Boiler")
+    r = web_client.post("/api/devices", json={"id": 599002, "name": "Boiler"})
+    assert r.status_code == 409
+    assert "a device named 'Boiler' already exists" == r.json()["detail"]
+    assert [d["id"] for d in web_client.get("/api/devices").json()] == [599001]
+
+
+def test_rename_refuses_a_name_another_device_has(web_client):
+    _create_device(web_client, 599001, "Boiler")
+    _create_device(web_client, 599002, "Chiller")
+    r = web_client.put("/api/devices/599002", json={"name": "Boiler"})
+    assert r.status_code == 409 and "already exists" in r.json()["detail"]
+    assert web_client.get("/api/devices/599002").json()["name"] == "Chiller"
+
+
+def test_a_device_may_keep_its_own_name_on_save(web_client):
+    _create_device(web_client, 599001, "Boiler")
+    r = web_client.put("/api/devices/599001", json={"name": "Boiler", "description": "x"})
+    assert r.status_code == 200, r.text
+
+
+def test_devices_already_sharing_a_name_keep_saving_until_renamed(web_client):
+    _create_device(web_client, 599001, "Boiler")
+    _add_device_row(web_client, 599002, "Boiler")
+    r = web_client.put("/api/devices/599002", json={"description": "still saves"})
+    assert r.status_code == 200, r.text
+    r = web_client.put("/api/devices/599002", json={"name": "Boiler", "location": "same name"})
+    assert r.status_code == 200, r.text
+    assert web_client.put("/api/devices/599002", json={"name": "Boiler 2"}).status_code == 200
+    assert web_client.put("/api/devices/599001", json={"name": "Boiler 2"}).status_code == 409
+
+
+def test_create_and_rename_take_the_write_lock_before_the_name_check(web_client, monkeypatch):
+    # Two requests that both pass the check before either commits would save
+    # two devices of one name.
+    from bacpack import object_config
+    from bacpack.web.api import devices as devices_api
+
+    calls = []
+    real_lock, real_check = devices_api.lock_both_files, object_config.find_device_name_clash
+    monkeypatch.setattr(devices_api, "lock_both_files", lambda s: (calls.append("lock"), real_lock(s))[1])
+    monkeypatch.setattr(
+        object_config, "find_device_name_clash", lambda *a, **k: (calls.append("check"), real_check(*a, **k))[1]
+    )
+    _create_device(web_client, 599001, "Boiler")
+    assert calls[:2] == ["lock", "check"]
+    calls.clear()
+    assert web_client.put("/api/devices/599001", json={"name": "Boiler 2"}).status_code == 200
+    assert calls[:2] == ["lock", "check"]

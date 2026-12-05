@@ -57,8 +57,8 @@ export default function TrendingTab({
     },
   });
 
-  const chartRef = useRef<HTMLDivElement>(null);
-  const maxPoints = maxPointsFor(Math.max(useElementWidth(chartRef), MIN_CHART_WIDTH));
+  const [chartRef, chartWidth] = useElementWidth<HTMLDivElement>();
+  const maxPoints = maxPointsFor(Math.max(chartWidth, MIN_CHART_WIDTH));
   const [preset, setPreset] = useState<PresetKey | "custom">("1h");
   const [custom, setCustom] = useState({ start: "", end: "" });
   const customError = preset === "custom" ? customRangeError(custom) : null;
@@ -147,7 +147,7 @@ export default function TrendingTab({
             <Field
               label="Trend Log instance"
               error={instanceProblem}
-              help="Blank uses this object's number."
+              help={`Blank uses ${obj.id}.`}
             >
               <input
                 id="obj_trend_log_instance"

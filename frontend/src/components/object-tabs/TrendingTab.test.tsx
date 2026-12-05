@@ -462,6 +462,40 @@ describe("TrendingTab chart", () => {
     expect(lastCall()[2].last).toBeUndefined();
   });
 
+  it("doesn't refresh a custom range on the live interval", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(trendStorageApi.get).mockResolvedValue(storage);
+      vi.mocked(trendApi.range).mockResolvedValue(sampleNow(42));
+      renderTab(makeObj({ trended: true }));
+      await screen.findByRole("img", { name: /AI-1/ });
+      fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+      fireEvent.change(screen.getByLabelText("Start (UTC)"), { target: { value: "2027-01-15T08:00" } });
+      fireEvent.change(screen.getByLabelText("End (UTC)"), { target: { value: "2027-01-15T09:00" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(Date.parse(lastCall()[2].start!)).toBe(Date.parse("2027-01-15T08:00:00Z"));
+      const before = vi.mocked(trendApi.range).mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(vi.mocked(trendApi.range).mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names the custom range's date fields", async () => {
+    const user = userEvent.setup();
+    vi.mocked(trendStorageApi.get).mockResolvedValue(storage);
+    vi.mocked(trendApi.range).mockResolvedValue(sampleNow(42));
+    const { container } = renderTab(makeObj({ trended: true }));
+    await user.click(screen.getByRole("radio", { name: "Custom" }));
+    expect(container.querySelectorAll('input[type="datetime-local"]')).toHaveLength(2);
+    expectNamedControls(container);
+  });
+
   it("refuses a custom range whose end is before its start, and sends nothing", async () => {
     const user = userEvent.setup();
     vi.mocked(trendStorageApi.get).mockResolvedValue(storage);
@@ -553,6 +587,7 @@ describe("TrendingTab on a wide screen", () => {
     renderTab(makeObj({ trended: true, trend_log_instance: null, trend_log_name: "Zone Temp Log" }));
     expect(screen.getByLabelText("Trend Log instance")).toHaveValue(null);
     expect(screen.getByLabelText("Trend Log instance")).toHaveAttribute("placeholder", "5");
+    expect(screen.getByLabelText("Trend Log instance")).toHaveAccessibleDescription("Blank uses 5.");
     expect(screen.getByLabelText("Trend Log name")).toHaveValue("Zone Temp Log");
     expect(screen.getByLabelText("Trend Log name")).toHaveAttribute("placeholder", "AI-1-Trend");
   });

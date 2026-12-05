@@ -367,6 +367,23 @@ def test_a_renamed_objects_old_name_and_case_variants_are_replaced_in_logs(plant
     assert "analog-value-1 and host-" in message
 
 
+
+def test_the_history_writer_reports_go_in_with_stand_ins(planted, data_dir):
+    from bacpack import history_writer
+
+    (data_dir / (history_writer.REPORT_FILE + ".1")).write_text("older: device 599001 at 192.168.77.5\n", encoding="utf-8")
+    (data_dir / history_writer.REPORT_FILE).write_text(
+        "2026-11-05T01:00:00+00:00 device 599001: dropped a batch of log/traffic rows: "
+        f"OperationalError: disk I/O error at {DEV1} 192.168.77.5\n",
+        encoding="utf-8",
+    )
+    real = _unzip(_build(planted, data_dir, real_values=True))
+    assert set(real) == FILES | {history_writer.REPORT_FILE, history_writer.REPORT_FILE + ".1"}
+    assert b"disk I/O error" in real[history_writer.REPORT_FILE] and b"192.168.77.5" in real[history_writer.REPORT_FILE]
+    standin = _unzip(_build(planted, data_dir, real_values=False))
+    assert b"disk I/O error" in standin[history_writer.REPORT_FILE]
+    assert not any(_anywhere(m, standin) for m in (DEV1, "192.168.77.5"))
+
 def test_connector_urls_are_masked_in_real_values_mode(planted, data_dir):
     config = _json(_unzip(_build(planted, data_dir, real_values=True)), "config.json")
     url = next(c["url"] for c in config["connectors"] if c.get("url"))

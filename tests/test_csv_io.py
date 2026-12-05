@@ -652,6 +652,18 @@ def test_csv_round_trip_carries_trend_log_identity():
     assert (parsed.values["trend_log_instance"], parsed.values["trend_log_name"]) == (77, "Zone Temp Log")
 
 
+def test_csv_export_writes_a_trended_objects_effective_trend_log_instance():
+    objects = [
+        BacnetObject(id=5, object_type="analog-input", instance_number=1, name="AI-1", trended=True),
+        BacnetObject(
+            id=6, object_type="analog-input", instance_number=2, name="AI-2", trended=True, trend_log_instance=77
+        ),
+        BacnetObject(id=7, object_type="analog-input", instance_number=3, name="AI-3"),
+    ]
+    parsed = parse_objects_csv(export_objects_csv(objects))
+    assert [row.values["trend_log_instance"] for row in parsed] == [5, 77, None]
+
+
 def test_a_cell_over_the_csv_field_limit_is_an_import_error_with_its_row():
     big = "x" * (csv.field_size_limit() + 1)
     header = "object_type,instance_number,name,description\n"

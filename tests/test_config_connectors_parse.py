@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from bacpack.config_connectors import SETTINGS_DEFAULTS, export_connectors, parse_connectors, parse_settings
+from bacpack.config_connectors import export_connectors, parse_connectors, parse_settings
 from bacpack.config_io import parse_config, parse_config_document
 from bacpack.config_schemas import ConfigImportError
 from bacpack.models import Connector
@@ -279,13 +279,20 @@ def test_parse_refuses_wrongly_typed_fields():
     _refused([_http(enabled="yes")], "enabled")
 
 
-def test_parse_settings_defaults_and_values():
-    assert parse_settings({}) == SETTINGS_DEFAULTS
+def test_parse_settings_returns_only_the_keys_given():
+    # A key the file leaves out keeps the saved value, so it isn't in the result.
+    assert parse_settings({}) == {}
     assert parse_settings({"log_retention_days": 3, "trend_soft_limit_mb": 10}) == {
-        "trend_retention_days": 90,
         "log_retention_days": 3,
         "trend_soft_limit_mb": 10,
     }
+
+
+def test_parse_settings_still_validates_a_lone_key():
+    with pytest.raises(ConfigImportError):
+        parse_settings({"trend_soft_limit_mb": 5000})
+    with pytest.raises(ConfigImportError):
+        parse_settings({"log_retention_days": 0})
 
 
 def test_parse_settings_null_keeps_forever():

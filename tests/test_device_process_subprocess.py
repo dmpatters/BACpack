@@ -1,14 +1,14 @@
 """Real multiprocessing.Process smoke test for run_device_process -- proves
-the actual OS-process/pickling boundary works (this dev machine is Windows,
-where multiprocessing's default 'spawn' start method re-imports the target
-module fresh in the child; the Linux deployment box uses 'fork' by default,
-a different but equally real boundary). Everything else about
-device_process.py is covered by tests/test_device_process.py's fast
-in-process tests -- this file exists only to prove the subprocess spawn
-itself genuinely works, matching this project's "verify empirically, don't
-just trust it" culture. Binding to 127.0.0.1 in a test is already an
-established safe pattern here (see tests/test_engine.py's pre-existing
-tests) -- this just moves that same real bind into a real child process.
+the actual OS-process/pickling boundary works. The children start through the
+"spawn" context, as the engine starts them: it re-imports the target module
+fresh in the child, which Linux's default start method (fork, or forkserver
+on 3.14) would not. Everything else about device_process.py is covered by
+tests/test_device_process.py's fast in-process tests -- this file exists only
+to prove the subprocess spawn itself genuinely works, matching this project's
+"verify empirically, don't just trust it" culture. Binding to 127.0.0.1 in a
+test is already an established safe pattern here (see tests/test_engine.py's
+pre-existing tests) -- this just moves that same real bind into a real child
+process.
 """
 from __future__ import annotations
 
@@ -24,6 +24,21 @@ from bacpack.db import init_db, make_engine, make_session_factory
 from bacpack.device_process import run_device_process
 from bacpack.engine import _is_same_process
 from bacpack.models import BacnetObject, Device, LogEntry, get_or_create_settings
+
+_SPAWN = multiprocessing.get_context("spawn")
+
+
+def _wait_for_running(session_factory, seconds: float = 20.0) -> None:
+    """Fails at once, naming the status, if the child never reports running."""
+    deadline = time.monotonic() + seconds
+    status = None
+    while time.monotonic() < deadline:
+        with session_factory() as session:
+            status = session.get(Device, 1).runtime.process_status
+        if status == "running":
+            return
+        time.sleep(0.1)
+    pytest.fail(f"child never reported running (last status: {status})")
 
 
 def test_run_device_process_really_spawns_binds_and_stops(tmp_path):
@@ -42,18 +57,10 @@ def test_run_device_process_really_spawns_binds_and_stops(tmp_path):
         settings.bind_address = "127.0.0.1/8"
         session.commit()
 
-    process = multiprocessing.Process(target=run_device_process, args=(db_path, 1))
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
     process.start()
     try:
-        deadline = time.monotonic() + 10.0
-        status = None
-        while time.monotonic() < deadline:
-            with session_factory() as session:
-                status = session.get(Device, 1).runtime.process_status
-            if status == "running":
-                break
-            time.sleep(0.1)
-        assert status == "running", f"child never reported running (last status: {status})"
+        _wait_for_running(session_factory)
 
         with session_factory() as session:
             device = session.get(Device, 1)
@@ -90,7 +97,7 @@ def test_real_child_that_fails_to_start_leaves_its_log_line(tmp_path):
         session.add(Device(id=1, name="D"))  # no bind address anywhere: the start fails
         session.commit()
 
-    process = multiprocessing.Process(target=run_device_process, args=(db_path, 1))
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
     process.start()
     process.join(timeout=15.0)
     try:
@@ -121,15 +128,10 @@ def test_real_child_applies_a_pending_clock_offset(tmp_path):
         get_or_create_settings(session).bind_address = "127.0.0.1/8"
         session.commit()
 
-    process = multiprocessing.Process(target=run_device_process, args=(db_path, 1))
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
     process.start()
     try:
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            with session_factory() as session:
-                if session.get(Device, 1).runtime.process_status == "running":
-                    break
-            time.sleep(0.1)
+        _wait_for_running(session_factory)
 
         with session_factory() as session:
             session.get(Device, 1).runtime.pending_clock_offset = 5400.0
@@ -174,14 +176,10 @@ def test_real_child_applies_an_added_object_without_a_restart(tmp_path):
         get_or_create_settings(session).bind_address = "127.0.0.1/8"
         session.commit()
 
-    process = multiprocessing.Process(target=run_device_process, args=(db_path, 1))
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
     process.start()
     try:
-        for _ in range(100):
-            with session_factory() as session:
-                if session.get(Device, 1).runtime.process_status == "running":
-                    break
-            time.sleep(0.1)
+        _wait_for_running(session_factory)
 
         with session_factory() as session:
             session.add(BacnetObject(device_id=1, object_type="analog-value", instance_number=2, name="AV-2"))
@@ -224,15 +222,10 @@ def test_real_child_survives_sigint(tmp_path):
         get_or_create_settings(session).bind_address = "127.0.0.1/8"
         session.commit()
 
-    process = multiprocessing.get_context("spawn").Process(target=run_device_process, args=(db_path, 1))
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
     process.start()
     try:
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            with session_factory() as session:
-                if session.get(Device, 1).runtime.process_status == "running":
-                    break
-            time.sleep(0.1)
+        _wait_for_running(session_factory)
         os.kill(process.pid, signal.SIGINT)
         time.sleep(1.0)
         assert process.is_alive(), "device died on SIGINT"
@@ -241,6 +234,43 @@ def test_real_child_survives_sigint(tmp_path):
             session.commit()
         process.join(timeout=10.0)
         assert not process.is_alive()
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5.0)
+
+
+def test_a_device_child_never_runs_migrations(tmp_path):
+    """The parent makes the schema current before it spawns a child, and
+    children running migrations together would race, so a child leaves the
+    schema as it finds it. A change-counter trigger dropped before the spawn
+    is what init_db would put back: it stays dropped, while the child binds,
+    serves and stops."""
+    db_path = str(tmp_path / "subprocess-no-migrations.db")
+    engine = make_engine(db_path)
+    init_db(engine)
+    session_factory = make_session_factory(engine)
+    with session_factory() as session:
+        session.add(Device(id=1, name="D"))
+        get_or_create_settings(session).bind_address = "127.0.0.1/8"
+        session.commit()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TRIGGER main.bacpack_server_settings_bind")
+
+    process = _SPAWN.Process(target=run_device_process, args=(db_path, 1))
+    process.start()
+    try:
+        _wait_for_running(session_factory)
+        with session_factory() as session:
+            session.get(Device, 1).runtime.process_status = "stopping"
+            session.commit()
+        process.join(timeout=10.0)
+        assert not process.is_alive(), "child did not exit after being told to stop"
+        with engine.connect() as connection:
+            names = connection.exec_driver_sql(
+                "SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND name = 'bacpack_server_settings_bind'"
+            ).all()
+        assert names == []
     finally:
         if process.is_alive():
             process.terminate()

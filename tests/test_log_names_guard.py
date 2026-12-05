@@ -27,8 +27,9 @@ import bacpack
 _SRC = pathlib.Path(bacpack.__file__).parent
 
 _LEVELS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log", "fatal"}
-_LOGGER_RECEIVERS = {"logger", "log", "_log", "self.logger", "self.log"}
+_LOGGER_RECEIVERS = {"logger", "log", "_log", "self.logger", "self.log", "logging"}
 _NAME_ATTRS = {"name", "objectName", "object_name", "device_name", "connector_name"}
+_NAME_KEYS = {"name", "objectName", "object_name", "device_name", "connector_name"}
 _NAME_VARIABLES = {"name", "object_name", "device_name", "connector_name"}
 _HELPERS = {"quote", "object_ref", "device_ref", "connector_ref", "live_object_ref"}
 
@@ -72,12 +73,34 @@ def _receiver(func: ast.Attribute) -> str:
     return ast.unparse(func.value)
 
 
-def _is_log_call(node: ast.Call) -> bool:
+def _is_get_logger(value: ast.AST) -> bool:
+    if not isinstance(value, ast.Call):
+        return False
+    func = value.func
+    return (isinstance(func, ast.Name) and func.id == "getLogger") or (
+        isinstance(func, ast.Attribute) and func.attr == "getLogger"
+    )
+
+
+def _logger_receivers(tree: ast.AST) -> set:
+    """The usual logger names plus whatever the file assigns `getLogger(...)` to
+    (`_logger = logging.getLogger(...)`, `self.audit = logging.getLogger(...)`)."""
+    receivers = set(_LOGGER_RECEIVERS)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and _is_get_logger(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            receivers.update(ast.unparse(target) for target in targets)
+    return receivers
+
+
+def _is_log_call(node: ast.Call, receivers: set | frozenset = frozenset()) -> bool:
     func = node.func
     if not isinstance(func, ast.Attribute):
         return False
     receiver = _receiver(func)
-    if func.attr in _LEVELS and (receiver in _LOGGER_RECEIVERS or receiver.startswith("logging.getLogger(")):
+    if func.attr in _LEVELS and (
+        receiver in _LOGGER_RECEIVERS or receiver in receivers or receiver.startswith("logging.getLogger(")
+    ):
         return True
     if func.attr == "add" and receiver.split(".")[-1] == "traffic_log":
         return True  # TrafficLog.add(event_type, detail) is a log too
@@ -101,14 +124,23 @@ def _helper_call(node: ast.AST, imported: set) -> bool:
     return isinstance(func, ast.Name) and func.id in imported
 
 
-def _names_outside_helpers(node: ast.AST, imported: set = frozenset()):  # pyright: ignore[reportArgumentType]
+def _names_outside_helpers(node: ast.AST, imported: set | frozenset = frozenset()):
     if _helper_call(node, imported):
         return
     if isinstance(node, ast.Attribute) and node.attr in _NAME_ATTRS:
         yield node
     elif isinstance(node, ast.Name) and node.id in _NAME_VARIABLES:
         yield node
-    elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "name":
+    elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value in _NAME_KEYS:
+        yield node
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value in _NAME_KEYS
+    ):
         yield node
     elif (
         isinstance(node, ast.Call)
@@ -130,8 +162,17 @@ def _tainted_variables(tree: ast.AST, imported: set) -> dict:
         if isinstance(func, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
             tainted = set()
             for node in ast.walk(func):
-                if isinstance(node, ast.Assign) and any(True for _ in _names_outside_helpers(node.value, imported)):
-                    tainted.update(t.id for t in node.targets if isinstance(t, ast.Name))
+                if isinstance(node, ast.Assign):
+                    value, targets = node.value, node.targets
+                elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+                    value, targets = node.value, [node.target]
+                elif isinstance(node, (ast.For, ast.AsyncFor)):
+                    value, targets = node.iter, [node.target]
+                else:
+                    continue
+                if any(True for _ in _names_outside_helpers(value, imported)):
+                    for target in targets:
+                        tainted.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
             out[func] = tainted
     return out
 
@@ -161,10 +202,11 @@ def unformatted_names(source: str, *, check_formatting: bool = True) -> list:
     tree = ast.parse(source)
     imported = _log_names_imports(tree)
     tainted = _tainted_variables(tree, imported)
+    receivers = _logger_receivers(tree)
     found = {}
     for func, variables in tainted.items():
         for node in ast.walk(func):
-            if isinstance(node, ast.Call) and _is_log_call(node):
+            if isinstance(node, ast.Call) and _is_log_call(node, receivers):
                 for arg in [*node.args, *(k.value for k in node.keywords if k.arg != "extra")]:
                     for name in _names_outside_helpers(arg, imported):
                         found[(name.lineno, ast.unparse(name))] = None
@@ -200,6 +242,17 @@ def test_the_detector_flags_the_ways_a_name_gets_into_a_message():
         'from .log_names import quote\nlogger.warning("%s %s", quote(name), name)': 1,
         'def quote(s):\n    return s\nlogger.warning("x %s", quote(obj.objectName))': 1,
         'logger.warning("x %s", other.quote(name))': 1,
+        'import logging\n_logger = logging.getLogger(__name__)\n_logger.warning("x %s", obj.objectName)': 1,
+        'LOGGER = logging.getLogger("x")\nLOGGER.warning("x %s", obj.objectName)': 1,
+        'self.audit = logging.getLogger("x")\nself.audit.info("x %s", obj.objectName)': 1,
+        'logging.warning("x %s", obj.objectName)': 1,
+        'logger.warning("x %s", row.get("name"))': 1,
+        'logger.warning("x %s", row["object_name"])': 1,
+        'label: str = obj.objectName\nlogger.warning("x %s", label)': 1,
+        'label = ""\nlabel += obj.objectName\nlogger.warning("x %s", label)': 1,
+        'a, b = obj.objectName, 1\nlogger.warning("x %s", a)': 1,
+        'for label in [o.objectName for o in objs]:\n    logger.warning("x %s", label)': 1,
+        'for label in names_of(obj.objectName):\n    logger.warning("x %s", label)': 1,
     }
     for source, expected in cases.items():
         assert len(unformatted_names(source)) == expected, source

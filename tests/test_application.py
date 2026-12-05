@@ -1241,6 +1241,27 @@ async def test_atomic_read_without_segmentation_reads_the_whole_file_in_chunks(s
 
 
 @pytest.mark.asyncio
+async def test_restore_naming_another_devices_name_keeps_the_name_and_says_so(session_factory):
+    app = _backup_app(session_factory)
+    with session_factory() as session:
+        session.add(Device(id=599002, name="Other Device", vendor_identifier=999))
+        session.commit()
+        own_name = session.get(Device, 599001).name
+        doc = json.loads(export_device_backup(session.get(Device, 599001)))
+    doc["devices"][0]["name"] = "Other Device"
+    payload = json.dumps(doc).encode()
+
+    await _reinit(app, "startRestore")
+    await _send(app, _write_request(-1, payload))
+    assert isinstance(await _reinit(app, "endRestore"), SimpleAckPDU)
+
+    with session_factory() as session:
+        assert session.get(Device, 599001).name == own_name
+    entry = next(e for e in app.traffic_log.recent() if e["event_type"] == "restore-name-kept")
+    assert "Other Device" in entry["detail"] and own_name in entry["detail"]
+
+
+@pytest.mark.asyncio
 async def test_restore_applies_and_marks_reinitializing(session_factory):
     app = _backup_app(session_factory)
     with session_factory() as session:
@@ -2172,8 +2193,12 @@ def _protected_app(session_factory, password="right-pw"):
     return device, build_application(device, objects, trend_session_factory=session_factory)
 
 
+def _error_pair(error):
+    return (str(error.errorClass), str(error.errorCode))
+
+
 def _password_failure(excinfo):
-    return (str(excinfo.value.errorClass), str(excinfo.value.errorCode))
+    return _error_pair(excinfo.value)
 
 
 @pytest.mark.asyncio
@@ -2345,12 +2370,16 @@ def _blocked_first_check(app, monkeypatch):
     return release, counts
 
 
-def _password_request(kind, password):
+def _password_request(kind, password, source="192.168.1.50"):
     from bacpypes3.apdu import DeviceCommunicationControlRequest, ReinitializeDeviceRequest
+    from bacpypes3.pdu import Address
 
     if kind == "dcc":
-        return DeviceCommunicationControlRequest(enableDisable="enable", password=CharacterString(password))
-    return ReinitializeDeviceRequest(reinitializedStateOfDevice="warmstart", password=CharacterString(password))
+        req = DeviceCommunicationControlRequest(enableDisable="enable", password=CharacterString(password))
+    else:
+        req = ReinitializeDeviceRequest(reinitializedStateOfDevice="warmstart", password=CharacterString(password))
+    req.pduSource = Address(source)
+    return req
 
 
 @pytest.mark.asyncio
@@ -2381,7 +2410,7 @@ async def test_the_password_queue_holds_ten_and_refuses_the_next_at_once(session
             assert result is None  # accepted (its ack went to the shared capture)
         else:
             assert isinstance(result, ExecutionError)
-            assert _password_failure(type("E", (), {"value": result})) == ("security", "passwordFailure")
+            assert _error_pair(result) == ("security", "passwordFailure")
 
     reads_before = counts["reads"]
     with pytest.raises(ExecutionError):  # drained: checked normally again
@@ -2416,24 +2445,25 @@ async def test_password_queue_refusals_are_logged_once_a_minute(session_factory,
     _, app = _protected_app(session_factory)
     app._password_waiting = application.MAX_PASSWORD_WAITERS
 
-    async def refuse(kind):
+    async def refuse(kind, source="192.168.1.50"):
         with pytest.raises(OutOfResources):
-            await _send(app, _password_request(kind, "wrong-pw"))
+            await _send(app, _password_request(kind, "wrong-pw", source))
 
     def warnings():
         return [r.getMessage() for r in caplog.records if "too many waiting" in r.getMessage()]
 
     with caplog.at_level(logging.WARNING, logger="bacpack.security"):
         await refuse("dcc")
-        assert len(warnings()) == 1 and "refused 1 request:" in warnings()[0]
-        await refuse("reinit")
-        await refuse("dcc")
+        assert len(warnings()) == 1 and "refused 1 request from 192.168.1.50:" in warnings()[0]
+        await refuse("reinit", "192.168.1.51")
+        await refuse("dcc", "192.168.1.52")
         assert len(warnings()) == 1  # held until the window ends
         await asyncio.sleep(window * 1.5)
-        assert len(warnings()) == 2 and "refused 2 requests:" in warnings()[1]
+        assert len(warnings()) == 2
+        assert "refused 2 requests from 2 addresses, the last 192.168.1.52:" in warnings()[1]
         await refuse("reinit")  # inside the window the flush opened
         await asyncio.sleep(window * 1.5)
-        assert len(warnings()) == 3 and "refused 1 request:" in warnings()[2]
+        assert len(warnings()) == 3 and "refused 1 request from 192.168.1.50:" in warnings()[2]
         await asyncio.sleep(window * 1.5)  # a quiet window closes it
         assert len(warnings()) == 3
         await refuse("dcc")  # logged at once again
@@ -2451,7 +2481,7 @@ async def test_a_cancelled_waiter_frees_its_place_in_the_password_queue(session_
     await lock.acquire()
 
     async def turn():
-        async with app._password_turn():
+        async with app._password_turn("192.168.1.50"):
             pass
 
     waiters = [asyncio.ensure_future(turn()) for _ in range(application.MAX_PASSWORD_WAITERS)]

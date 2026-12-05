@@ -9,6 +9,7 @@ import { authApi, devicesApi, engineApi, sampleApi, versionApi } from "../api/en
 vi.mock("../api/endpoints", () => ({
   devicesApi: { list: vi.fn(), create: vi.fn() },
   edeApi: { read: vi.fn(), plan: vi.fn(), create: vi.fn() },
+  FileChangedError: class extends Error {},
   sampleApi: { plan: vi.fn(), load: vi.fn() },
   engineApi: { status: vi.fn(), start: vi.fn(), stop: vi.fn(), restartAll: vi.fn() },
   versionApi: { get: vi.fn().mockResolvedValue({ version: "0.32.0", service: false }) },

@@ -26,6 +26,9 @@ from bacpack.device_process import _serve_device
 from bacpack.models import BacnetObject, Device
 
 
+FAKE_PID_BASE = 2**30
+
+
 def _device_and_objects():
     device = Device(id=599001, name="Test Device", vendor_identifier=999)
     objects = [
@@ -53,16 +56,19 @@ class FakeProcess:
         self.pid: Optional[int] = None
         self.alive = False
         self.started = False
+        self.terminated = False
 
     def start(self) -> None:
         self.started = True
         self.alive = True
-        self.pid = 100000 + self.device_id  # any stable, distinguishable fake pid
+        # Above Linux's largest pid_max (2**22), so never a live process.
+        self.pid = FAKE_PID_BASE + self.device_id
 
     def is_alive(self) -> bool:
         return self.alive
 
     def terminate(self) -> None:
+        self.terminated = True
         self.alive = False
 
     def kill(self) -> None:

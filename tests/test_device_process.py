@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging as _logging
+import os
 
 import pytest
 
@@ -582,6 +583,50 @@ async def test_serve_device_relinquishes_only_on_a_clean_stop(
     await asyncio.wait_for(task, timeout=2.0)
 
     assert calls == (["shutdown"] if relinquishes else [])
+
+
+def test_mark_running_leaves_a_stop_asked_for_during_the_start(session_factory):
+    from bacpack.device_process import _mark_running
+
+    with session_factory() as session:
+        session.add(Device(id=1, name="D"))
+        session.commit()
+        session.get(Device, 1).runtime.process_status = "stopping"
+        session.commit()
+
+    _mark_running(session_factory, 1)
+
+    with session_factory() as session:
+        runtime = session.get(Device, 1).runtime
+        assert runtime.process_status == "stopping"
+        assert runtime.process_pid == os.getpid()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_asked_for_during_the_start_is_a_clean_stop(session_factory, monkeypatch):
+    # The service stopped while the device was still loading: the parent
+    # wrote "stopping" over "starting" before the child marked itself running.
+    import bacpack.bacnet_connectors as bacnet_connectors
+    import bacpack.device_process as device_process
+
+    monkeypatch.setattr(device_process, "STOP_CHECK_TICK_SECONDS", 0.01)
+    calls = []
+
+    async def fake_shutdown(self, timeout=bacnet_connectors.SHUTDOWN_RELINQUISH_SECONDS):
+        calls.append("shutdown")
+        self.stop()
+
+    monkeypatch.setattr(bacnet_connectors.BacnetConnectorRunner, "shutdown", fake_shutdown)
+    _running_device(session_factory)
+    with session_factory() as session:
+        session.get(Device, 1).runtime.process_status = "stopping"
+        session.commit()
+
+    await asyncio.wait_for(_serve_device(session_factory, 1), timeout=5.0)
+
+    assert calls == ["shutdown"]
+    with session_factory() as session:
+        assert session.get(Device, 1).runtime.process_status == "stopped"
 
 
 @pytest.mark.asyncio

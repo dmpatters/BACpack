@@ -964,3 +964,55 @@ def test_time_stamp_matches():
     assert not time_stamp_matches(stored, TimeStamp(time=Time((9, 16, 6, 91))))
     assert not time_stamp_matches(unset_time_stamp(), unset_time_stamp())
     assert not time_stamp_matches(TimeStamp(sequenceNumber=3), TimeStamp(sequenceNumber=3))
+
+
+# --- Reliability changes while in FAULT -------------------------------------
+# BACpack's objects have no fault algorithm, which bacpypes3 assumes on a
+# Reliability change while the object is already in FAULT.
+
+
+def _loop_errors():
+    errors = []
+    asyncio.get_running_loop().set_exception_handler(lambda loop, context: errors.append(context))
+    return errors
+
+
+@pytest.mark.asyncio
+async def test_a_change_from_one_fault_to_another_is_a_fault_to_fault_transition(session_factory):
+    errors = _loop_errors()
+    app, sent = await _build_reporting(session_factory, _analog_input())
+    ai = app.get_object_name("AI-1")
+
+    ai.reliability = "communicationFailure"
+    await _settle_sends()
+    assert ai.eventState.attr == "fault"
+    assert [str(apdu.toState) for apdu in sent] == ["fault"]
+
+    ai.reliability = "configurationError"
+    await _settle_sends()
+
+    assert errors == []
+    assert ai.eventState.attr == "fault"
+    assert [str(apdu.toState) for apdu in sent] == ["fault", "fault"]
+
+    ai.reliability = "noFaultDetected"
+    await _settle_sends()
+    assert ai.eventState.attr == "normal"
+    assert [str(apdu.toState) for apdu in sent] == ["fault", "fault", "normal"]
+
+
+@pytest.mark.asyncio
+async def test_a_carried_fault_beside_a_carried_fault_state_stays_quiet(session_factory):
+    # What a live rebuild does: Reliability, then Event_State, on an object
+    # that starts with no fault.
+    errors = _loop_errors()
+    app, sent = await _build_reporting(session_factory, _analog_input())
+    ai = app.get_object_name("AI-1")
+
+    ai.reliability = "communicationFailure"
+    ai.eventState = "fault"
+    await _settle_sends()
+
+    assert errors == []
+    assert ai.eventState.attr == "fault"
+    assert sent == []

@@ -19,6 +19,8 @@ type RoleFields = {
   links: number[];
 };
 
+const validTtl = (ttl: string) => /^\d+$/.test(ttl.trim()) && Number(ttl) >= 1 && Number(ttl) <= 65535;
+
 function loadRole(device: DeviceSummary | undefined): RoleFields {
   return {
     role: device?.network_role ?? "normal",
@@ -77,7 +79,14 @@ export default function DeviceNetworkRole({ deviceId, device }: { deviceId: numb
       <Form
         onSubmit={(e) => {
           e.preventDefault();
-          save.mutate(form);
+          // The lifetime field is checked only while it is on screen; a value
+          // left unusable under another role goes back to the saved one.
+          const sent =
+            form.role !== "foreign" && !validTtl(form.foreignTtl)
+              ? { ...form, foreignTtl: String(device?.foreign_ttl ?? 60) }
+              : form;
+          if (sent !== form) setForm(sent);
+          save.mutate(sent);
         }}
       >
         <Field

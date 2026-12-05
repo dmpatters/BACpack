@@ -27,7 +27,7 @@ from bacpack.secrets_store import Unreadable
 from bacpack.web.app import create_app
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from make_upgrade_fixtures import schema_fingerprint  # noqa: E402
+from make_upgrade_fixtures import saved_constraints, schema_constraints, schema_fingerprint  # noqa: E402
 
 SETS_DIR = Path(__file__).resolve().parent / "upgrade_fixtures"
 
@@ -324,6 +324,73 @@ def test_newest_set_records_the_current_formats():
         "a frozen one gets a new directory). A SQLAlchemy upgrade that changes compiled column types, or a changed "
         "Python-side default, trips this too: regenerate in place while the set is provisional, else freeze a new set."
     )
+
+
+def _constraints_of(set_dir: Path) -> dict:
+    """What the set holds for keys, indexes and foreign keys: recorded by a set
+    made after the record existed, else read from the databases it saved (an
+    earlier set is frozen and was made before it was recorded)."""
+    recorded = _manifest(set_dir).get("schema_constraints")
+    if recorded is not None:
+        return recorded
+    return {
+        **saved_constraints(set_dir / "bacpack.db", "main"),
+        **saved_constraints(set_dir / "bacpack-history.db", "history"),
+    }
+
+
+def _constraint_problems(expected: dict, found: dict, newest: str) -> list[str]:
+    """A table in the saved set and in the models that differs needs a migration;
+    one the set lacks is new (create_all makes it on upgrade) and needs a new set."""
+    problems = []
+    changed = sorted(t for t in expected if t in found and expected[t] != found[t])
+    added = sorted(t for t in expected if t not in found)
+    if changed:
+        problems.append(
+            f"a primary key, index, unique constraint or foreign key of {changed} changed after the newest "
+            f"fixture set ({newest}). An upgraded database keeps the old one (create_all skips a table that "
+            "exists, add_missing_columns adds only columns): it needs a migration, and then a new fixture set "
+            "(scripts/make_upgrade_fixtures.py into tests/upgrade_fixtures/<new release>)."
+        )
+    if added:
+        problems.append(
+            f"{added} is a new table, absent from the newest fixture set ({newest}). create_all makes it on "
+            "upgrade, so no migration is needed, but a new fixture set is "
+            "(scripts/make_upgrade_fixtures.py into tests/upgrade_fixtures/<new release>)."
+        )
+    return problems
+
+
+def test_newest_set_records_the_current_keys_indexes_and_foreign_keys():
+    newest = SETS[-1]
+    problems = _constraint_problems(schema_constraints(), _constraints_of(newest), newest.name)
+    assert not problems, "\n".join(problems)
+
+
+def test_a_new_table_asks_for_a_fixture_set_not_a_migration():
+    expected = {"main.a": {"x": 1}, "main.b": {"x": 2}, "main.c": {"x": 3}}
+    problems = _constraint_problems(expected, {"main.a": {"x": 1}, "main.b": {"x": 9}}, "1.0.0")
+    assert len(problems) == 2
+    assert "needs a migration" in problems[0] and "['main.b']" in problems[0]
+    assert "new table" in problems[1] and "['main.c']" in problems[1] and "needs a migration" not in problems[1]
+
+
+def test_the_constraint_reader_sees_what_it_is_meant_to_compare(tmp_path):
+    db = tmp_path / "t.db"
+    with closing(sqlite3.connect(db)) as connection:
+        connection.executescript(
+            "CREATE TABLE devices (id INTEGER PRIMARY KEY);"
+            "CREATE TABLE bacnet_objects (id INTEGER PRIMARY KEY, device_id INTEGER REFERENCES devices (id) ON DELETE CASCADE,"
+            " name TEXT, UNIQUE (device_id, name));"
+            "CREATE INDEX ix_objects_name ON bacnet_objects (name);"
+        )
+    found = saved_constraints(db, "main")
+    assert found["main.bacnet_objects"] == {
+        "primary_key": ["id"],
+        "indexes": [[["device_id", "name"], True], [["name"], False]],
+        "foreign_keys": [[["device_id"], "devices", ["id"], "CASCADE"]],
+    }
+    assert found["main.devices"] == {"primary_key": ["id"], "indexes": [], "foreign_keys": []}
 
 
 def provisional_sets_are_newest(flags: list[bool]) -> bool:

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FileChangedError,
   PlanChangedError,
   apiKeysApi,
   authApi,
@@ -12,7 +13,7 @@ import {
   webServerApi,
   WEB_CERTIFICATE_URL,
 } from "./endpoints";
-import { ApiError } from "./http";
+import { ApiError, setAuthHandlers } from "./http";
 
 describe("diagnostics download", () => {
   it("names the mode in the query", () => {
@@ -66,6 +67,84 @@ describe("import errors", () => {
     expect(err).toBeInstanceOf(PlanChangedError);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(409);
+  });
+});
+
+describe("an upload refused for the session", () => {
+  afterEach(() => {
+    setAuthHandlers({});
+    vi.unstubAllGlobals();
+  });
+
+  it("reports an expired session, like every other call", async () => {
+    const onUnauthorized = vi.fn();
+    setAuthHandlers({ onUnauthorized });
+    respond(401, "login required");
+    const err = await objectsApi.previewCsv(1, file, "merge").catch((e: unknown) => e);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect((err as ApiError).code).toBe("login required");
+  });
+
+  it("reports an install that needs its setup", async () => {
+    const onSetupRequired = vi.fn();
+    setAuthHandlers({ onSetupRequired });
+    respond(403, "setup_required");
+    await edeApi.read(file).catch(() => {});
+    expect(onSetupRequired).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves another 401 to the page", async () => {
+    const onUnauthorized = vi.fn();
+    setAuthHandlers({ onUnauthorized });
+    respond(401, "wrong password");
+    await configApi.import(file, true).catch(() => {});
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+// A File the browser can no longer read, as Chromium makes one saved again
+// on disk after it was picked: a FileReader read of it fails.
+const unreadableParts = new WeakSet<Blob>();
+function changedOnDisk(f: File): File {
+  const part = new Blob(["x"]);
+  unreadableParts.add(part);
+  return Object.assign(f, { slice: () => part });
+}
+
+class ChromiumLikeReader extends FileReader {
+  readAsArrayBuffer(blob: Blob) {
+    if (!unreadableParts.has(blob)) return super.readAsArrayBuffer(blob);
+    queueMicrotask(() => this.onerror?.(new ProgressEvent("error") as ProgressEvent<FileReader>));
+  }
+}
+
+describe("a file changed after it was picked", () => {
+  beforeEach(() => vi.stubGlobal("FileReader", ChromiumLikeReader));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is a FileChangedError naming the changed field", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const texts = new File(["1;Off;On\n"], "states.csv");
+    const err = await edeApi
+      .read(new File(["x"], "plant.csv"), changedOnDisk(texts))
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FileChangedError);
+    expect((err as FileChangedError).fields).toEqual(["state_texts"]);
+    expect((err as Error).message).toBe("the state texts file changed after it was picked. Pick it again.");
+  });
+
+  it("names the main file", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const err = await configApi.import(changedOnDisk(new File(["{}"], "c.json")), true).catch((e: unknown) => e);
+    expect((err as FileChangedError).fields).toEqual(["file"]);
+    expect((err as Error).message).toBe("the file changed after it was picked. Pick it again.");
+  });
+
+  it("leaves a lost server's error alone when every file still reads", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const err = await objectsApi.previewCsv(1, new File(["name\n"], "objects.csv"), "merge").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as Error).message).toBe("Failed to fetch");
   });
 });
 

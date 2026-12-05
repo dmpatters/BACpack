@@ -46,6 +46,18 @@ def _last(caplog):
             ["1.2.3.4:47808", "DeviceCommunicationControl", "refused"],
         ),
         (
+            lambda: security_log.bacnet_password_queue_full(1, 1, "1.2.3.4:47808"),
+            logging.WARNING,
+            ["refused 1 request from 1.2.3.4:47808:"],
+        ),
+        (
+            lambda: security_log.bacnet_password_queue_full(
+                9000, security_log.PASSWORD_REFUSAL_SOURCES_COUNTED, "1.2.3.5:47808"
+            ),
+            logging.WARNING,
+            ["refused 9000 requests from 1000+ addresses, the last 1.2.3.5:47808:"],
+        ),
+        (
             lambda: security_log.secret_key_unusable("/data/secret.key"),
             logging.ERROR,
             ["secret.key", "unusable"],
@@ -60,10 +72,31 @@ def test_event_level_and_content(caplog, call, level, parts):
         assert part in message
 
 
+_SECRET_WORDS = {
+    "password", "passwd", "pw", "pass", "token", "session", "secret", "key", "cookie",
+    "credential", "credentials", "hash", "salt", "digest", "auth", "authorization",
+}
+# The id of a key and the path of its file say which, never the secret itself.
+_NOT_SECRETS = {"key_id", "key_file"}
+
+
 def test_no_secret_shaped_arguments():
+    checked = 0
     for name, func in inspect.getmembers(security_log, inspect.isfunction):
         if func.__module__ != security_log.__name__:
             continue
         for parameter in inspect.signature(func).parameters:
-            assert not any(word in parameter for word in ("password", "token", "session", "secret")), (name, parameter)
-            assert parameter != "key", name
+            checked += 1
+            if parameter in _NOT_SECRETS:
+                continue
+            words = set(parameter.lower().split("_"))
+            assert not words & _SECRET_WORDS, (name, parameter)
+            assert not any(word in parameter.lower() for word in ("password", "token", "secret", "cookie", "credential")), (name, parameter)
+    assert checked
+
+
+def test_the_secret_argument_check_flags_the_spellings_it_names():
+    for parameter in ("raw_key", "api_key", "pw", "cookie", "credential", "hash", "session_id", "key"):
+        assert set(parameter.split("_")) & _SECRET_WORDS, parameter
+    for parameter in ("ip", "prefix", "key_id", "address"):
+        assert parameter in _NOT_SECRETS or not set(parameter.split("_")) & _SECRET_WORDS, parameter

@@ -57,6 +57,8 @@ def list_devices(session: Session = Depends(get_session)):
 
 @router.post("/devices", status_code=201)
 def create_device(body: DeviceCreate, session: Session = Depends(get_session)):
+    # The write lock first, so two requests can't both pass the name check.
+    lock_both_files(session)
     device = build_new_device(session, body)
     session.add(device)
     session.commit()
@@ -70,17 +72,22 @@ def get_device(device_id: int, session: Session = Depends(get_session)):
 
 @router.put("/devices/{device_id}")
 def update_device(device_id: int, body: DeviceUpdate, session: Session = Depends(get_session)):
-    device = get_device_or_404(session, device_id)
     updates = body.model_dump(exclude_unset=True)
+    if "name" in updates:
+        # The write lock before the name check reads, so two renames can't both pass.
+        lock_both_files(session)
+    device = get_device_or_404(session, device_id)
     if "bind_address" in updates:
         try:
             validate_network_settings(bind_address=updates["bind_address"])
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if "name" in updates:
-        problem = object_config.check_device(
-            updates["name"], [object_config.row_from_object(obj) for obj in device.objects]
-        )
+        problem = object_config.find_device_name_clash(session, updates["name"], device_id=device_id)
+        if problem is None:
+            problem = object_config.check_device(
+                updates["name"], [object_config.row_from_object(obj) for obj in device.objects]
+            )
         if problem is not None:
             raise HTTPException(status_code=409, detail=problem)
     new_links = updates.pop("bbmd_links", None)

@@ -623,6 +623,57 @@ describe("ConnectorDetail", () => {
     expect(body).not.toHaveProperty("auth_username");
   });
 
+  // The API reads a key that is present as a set, so a blank would overwrite the stored secret.
+  it.each([
+    ["basic", "auth_password"],
+    ["bearer", "auth_token"],
+  ])("leaves %s auth's secret out of a save with nothing typed", async (authType, secretKey) => {
+    vi.mocked(connectorsApi.update).mockResolvedValue({} as never);
+    renderPage(undefined, { authType });
+    const user = userEvent.setup();
+    const settings = await screen.findByRole("form", { name: "Settings" });
+    await user.click(within(settings).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(connectorsApi.update).toHaveBeenCalled());
+    const body = vi.mocked(connectorsApi.update).mock.calls[0][1];
+    expect(body).toMatchObject({ auth_type: authType });
+    expect(body).not.toHaveProperty(secretKey);
+  });
+
+  it("sends a typed basic-auth password", async () => {
+    vi.mocked(connectorsApi.update).mockResolvedValue({} as never);
+    renderPage(undefined, { authType: "basic" });
+    const user = userEvent.setup();
+    const settings = await screen.findByRole("form", { name: "Settings" });
+    await user.type(within(settings).getByLabelText("Password"), "pw1");
+    await user.click(within(settings).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(connectorsApi.update).toHaveBeenCalled());
+    expect(vi.mocked(connectorsApi.update).mock.calls[0][1]).toMatchObject({ auth_type: "basic", auth_password: "pw1" });
+  });
+
+  it("adds a mapping with the object, the picked JSON path, scale and offset", async () => {
+    vi.mocked(connectorsApi.mappings.create).mockResolvedValue(mapping as never);
+    renderPage({
+      ok: true,
+      response_format: "json",
+      fields: [{ path: "data.temp", value: 72.5, is_array: false }],
+    });
+    const user = userEvent.setup();
+    const form = await openAdd(user);
+    await user.selectOptions(within(form).getByLabelText("Pick a JSON path from the preview"), "data.temp");
+    await user.clear(within(form).getByLabelText("Scale"));
+    await user.type(within(form).getByLabelText("Scale"), "2.5");
+    await user.clear(within(form).getByLabelText("Offset"));
+    await user.type(within(form).getByLabelText("Offset"), "4");
+    await user.click(within(form).getByRole("button", { name: "Add mapping" }));
+    await waitFor(() => expect(connectorsApi.mappings.create).toHaveBeenCalled());
+    expect(connectorsApi.mappings.create).toHaveBeenCalledWith(42, {
+      object_id: 1,
+      json_path: "data.temp",
+      scale: 2.5,
+      offset: 4,
+    });
+  });
+
   it("lists the saved headers, says which have no value, and keeps a value left blank", async () => {
     vi.mocked(connectorsApi.update).mockResolvedValue({} as never);
     const user = userEvent.setup();
@@ -711,6 +762,17 @@ describe("ConnectorDetail", () => {
     await openAdd(userEvent.setup());
     await screen.findByRole("combobox", { name: "Pick a JSON path from the preview" });
     expectNamedControls(document.body);
+  });
+
+  it("names the password, token and header value fields", async () => {
+    const user = userEvent.setup();
+    renderPage(undefined, { authType: "basic", headerNames: ["X-Api-Key"] });
+    const settings = await screen.findByRole("form", { name: "Settings" });
+    expect(settings.querySelectorAll('input[type="password"]')).toHaveLength(2);
+    expectNamedControls(settings);
+    await user.selectOptions(within(settings).getByLabelText("Auth"), "bearer");
+    expect(settings.querySelectorAll('input[type="password"]')).toHaveLength(2);
+    expectNamedControls(settings);
   });
 
   function renderGuarded() {

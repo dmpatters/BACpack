@@ -409,3 +409,33 @@ def test_a_notification_class_that_is_not_trended_passes():
 def test_a_trended_notification_class_with_reporting_still_names_the_trended_rule():
     with pytest.raises(ValueError, match="Notification Class can't be trended"):
         object_config.check_object(_trendless_nc(trended=True, trend_reporting_enabled=True, trend_notification_class_instance=1))
+
+
+def test_find_device_name_clash(session_factory):
+    with session_factory() as session:
+        session.add_all([Device(id=1, name="Boiler"), Device(id=2, name="Chiller"), Device(id=3, name="Chiller")])
+        session.commit()
+        assert object_config.find_device_name_clash(session, "Boiler") == "a device named 'Boiler' already exists"
+        assert object_config.find_device_name_clash(session, "boiler") is None
+        assert object_config.find_device_name_clash(session, "Boiler", device_id=1) is None
+        assert object_config.find_device_name_clash(session, "Boiler", device_id=2) is not None
+        # Already sharing a name and keeping it: not checked.
+        assert object_config.find_device_name_clash(session, "Chiller", device_id=3) is None
+
+
+def test_find_planned_device_name_clash():
+    find = object_config.find_planned_device_name_clash
+    assert find({1: "A", 2: "B"}, {1: "B", 2: "A"}) is None  # a swap
+    assert find({1: "A", 2: "A"}, {}) is not None  # two new
+    assert find({1: "A", 2: "A"}, {1: "A", 2: "B"}) is not None  # one renamed onto the other
+    assert find({1: "A", 2: "A"}, {1: "A", 2: "A"}) is None  # existing duplicates kept
+
+
+def test_check_saved_device_name_refuses_another_devices_name(session_factory):
+    _save(session_factory)
+    with session_factory() as session:
+        session.add(Device(id=599002, name="Other Device", vendor_identifier=999))
+        session.commit()
+    with pytest.raises(ValueError, match="Other Device"):
+        object_config.check_saved_device_name(session_factory, 599001, "Other Device")
+    object_config.check_saved_device_name(session_factory, 599001, "Dev")

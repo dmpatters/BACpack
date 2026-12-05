@@ -45,6 +45,26 @@ def test_a_quoted_cell_with_a_line_break_is_one_row_and_later_rows_keep_their_li
     assert any("row 10 (Bad)" in note for note in file.file_notes)
 
 
+# Characters str.splitlines breaks at but the csv module doesn't, as a
+# description pasted from a document can hold them unquoted.
+_NOT_LINE_ENDS = ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "]
+
+
+@pytest.mark.parametrize("char", _NOT_LINE_ENDS)
+def test_a_description_holding_another_line_separator_stays_whole(char):
+    rows = [device_row(), ede_row(description=f"bad desc{char}x y"), ede_row(instance=2, name="AI 2")]
+    file = _read(rows)
+    assert [r.name for r in file.rows] == ["Plant controller", "AI 1", "AI 2"]
+    assert file.rows[1].description == f"bad desc{char}x y"
+    assert not any("skipped" in note for note in file.file_notes)
+
+
+@pytest.mark.parametrize("char", _NOT_LINE_ENDS)
+def test_a_state_text_holding_another_line_separator_stays_whole(char):
+    text = state_texts_text([["1", f"Off{char}line", "On"], ["2", "Low", "High"]])
+    assert read_state_texts(text.encode()) == {"1": [f"Off{char}line", "On"], "2": ["Low", "High"]}
+
+
 def test_windows_1252_file_is_read_with_a_note():
     file = _read([device_row(), ede_row(name="Büro")], encoding="cp1252", crlf=True)
     assert file.rows[1].name == "Büro"

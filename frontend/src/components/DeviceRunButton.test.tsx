@@ -57,9 +57,14 @@ describe("DeviceRunButton", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("clears the page's error when an action succeeds", async () => {
+  it("clears the page's error when an action starts and again when it succeeds", async () => {
+    let finish: (value: never[]) => void = () => {};
+    vi.mocked(engineApi.restart).mockImplementation(() => new Promise<never[]>((resolve) => (finish = resolve)));
     renderButton("running");
     await userEvent.setup().click(screen.getByRole("button", { name: "Restart serving" }));
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(null));
+    await waitFor(() => expect(engineApi.restart).toHaveBeenCalled());
+    expect(onError.mock.calls).toEqual([[null]]);
+    finish([]);
+    await waitFor(() => expect(onError.mock.calls).toEqual([[null], [null]]));
   });
 });

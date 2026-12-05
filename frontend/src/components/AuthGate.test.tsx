@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AuthGate, { useSignOut } from "./AuthGate";
+import { useEscapeLayer } from "./layers";
 import { api, setAuthHandlers } from "../api/http";
 import { authApi } from "../api/endpoints";
 
@@ -93,9 +94,14 @@ describe("AuthGate", () => {
     expect(screen.getByLabelText("description")).toHaveValue("half-written change");
   });
 
-  it("does not close the dialog on Escape", async () => {
+  it("does not close the dialog on Escape, and keeps Escape from a panel under it", async () => {
     vi.mocked(authApi.state).mockResolvedValue({ mode: "login", signed_in: true, username: "admin" });
-    renderGate();
+    const underneath = vi.fn();
+    function Panel() {
+      useEscapeLayer(true, underneath);
+      return <p>the app</p>;
+    }
+    renderGate(<Panel />);
     await screen.findByText("the app");
     vi.stubGlobal(
       "fetch",
@@ -108,8 +114,12 @@ describe("AuthGate", () => {
     );
     await api.get("/api/devices").catch(() => undefined);
     await screen.findByRole("dialog");
+    // Focus off the dialog, so its own keydown handler can't catch Escape and
+    // only the dialog's escape layer stands between Escape and the panel.
+    (document.activeElement as HTMLElement | null)?.blur();
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(underneath).not.toHaveBeenCalled();
   });
 
   it("lands on the login page after sign-out even when the logout call fails", async () => {

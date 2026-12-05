@@ -57,8 +57,17 @@ describe("StateEditor", () => {
     expect(screen.getByRole("button", { name: "Move state 3 up" })).toHaveFocus();
   });
 
+  it("only warns about a blank or repeated name in a list kept as it was saved", () => {
+    const { container } = render(<Harness initial={["Off", "", "Off"]} />);
+    expect(screen.getByLabelText("Name of state 2")).not.toHaveAttribute("aria-invalid");
+    expect(container.querySelector(".bp-states__error")).toBeNull();
+    expect(screen.getByText(/Saved as it came/)).toHaveTextContent(
+      "State 2 needs a name. State 3 repeats the name of state 1."
+    );
+  });
+
   it("flags a blank or repeated name next to its row", () => {
-    render(<Harness initial={["Off", "", "Off"]} />);
+    render(<Harness initial={["Off", "", "Off"]} savedNames={["Off", "On", "Auto"]} />);
     const blank = screen.getByLabelText("Name of state 2");
     expect(blank).toHaveAttribute("aria-invalid", "true");
     expect(blank).toHaveAccessibleDescription("State 2 needs a name.");

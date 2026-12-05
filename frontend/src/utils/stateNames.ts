@@ -74,8 +74,8 @@ export function stateOptionLabel(number: number, name: string | undefined): stri
   return name && name.trim() ? `${number} · ${name}` : `${number} · (no name)`;
 }
 
-// Names are required and unique (the backend takes anything, since a BACnet
-// client may write State_Text; this editor doesn't save such a list).
+// Names are required and unique in a list edited here (the backend takes
+// anything, since a BACnet client may write State_Text; see editedStateProblem).
 export function stateProblems(names: string[]): { message: string | null; rows: Map<number, string> } {
   const rows = new Map<number, string>();
   const seen = new Map<string, number>();
@@ -91,6 +91,19 @@ export function stateProblems(names: string[]): { message: string | null; rows: 
   });
   const message = names.length === 0 ? "Add at least one state." : (rows.values().next().value ?? null);
   return { message, rows };
+}
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((name, i) => name === b[i]);
+
+// A list saved by another path (a clone, an import, the API, a BACnet write)
+// may break the editor's rule, as real controllers' lists do. It saves as it
+// is while left alone; once edited here, it must meet the rule.
+export function keptAsSaved(names: string[], saved: string[]): boolean {
+  return names.length > 0 && sameList(names, saved);
+}
+
+export function editedStateProblem(names: string[], saved: string[]): string | null {
+  return keptAsSaved(names, saved) ? null : stateProblems(names).message;
 }
 
 export interface StateReference {

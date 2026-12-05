@@ -83,7 +83,11 @@ def _mark_running(session_factory, device_id: int) -> None:
         device = session.get(Device, device_id)
         if device is not None:
             record_identity(device.runtime, os.getpid())
-            device.runtime.process_status = "running"
+            # A stop asked for while this child was still loading: DeviceWatch
+            # reads it on its first tick and stops cleanly, which an overwrite
+            # here would hide until the parent's grace ran out and it killed us.
+            if device.runtime.process_status != "stopping":
+                device.runtime.process_status = "running"
             device.runtime.process_error = None
             device.runtime.applied_seq = None
             device.runtime.apply_error = None

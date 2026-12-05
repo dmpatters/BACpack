@@ -24,7 +24,7 @@ from bacpypes3.apdu import (
     RejectPDU,
     UnconfirmedEventNotificationRequest,
 )
-from bacpypes3.basetypes import DateRange, EventState, TimeStamp
+from bacpypes3.basetypes import DateRange, EventState, Reliability, TimeStamp
 from bacpypes3.constructeddata import AnyAtomic
 from bacpypes3.local.cmd import Commandable, PriorityArray
 from bacpypes3.pdu import Address, LocalBroadcast, LocalStation, RemoteBroadcast, RemoteStation
@@ -143,7 +143,11 @@ DEPENDS_ON = {
     "bacpypes3.local.cmd.PriorityArray.__setitem__": "store_priority_array_raw goes around it",
     "bacpypes3.local.cov.COVDetection.send_cov_notifications": "restore_cov_subscriptions sends one per moved subscription",
     "bacpypes3.local.cov.DetectionMonitor.property_change": "call_soon through the running loop (DeferredLoopWork)",
-    "bacpypes3.local.event.EventAlgorithm._execute": "schedule_algorithm_run schedules it and it clears _execute_handle",
+    "bacpypes3.local.event.EventAlgorithm._execute": (
+        "schedule_algorithm_run schedules it and it clears _execute_handle; wrapped by _execute_without_fault_algorithm "
+        "(the _execute swap), which takes over its FAULT to FAULT branch: pCurrentReliability in _what_changed as (old, new), "
+        "_current_state set before state_transition"
+    ),
     "bacpypes3.local.event.EventAlgorithm.state_transition": "looks up TimeStamp as a module global (the TimeStamp swap); _transition_timeout_handle",
     "bacpypes3.local.event.EventAlgorithm.state_transition_cancel": "clears _transition_timeout_handle (has_pending_transition)",
     "bacpypes3.local.object.Algorithm.__init__": "_execute_enabled/_execute_handle (schedule_algorithm_run, cancel_algorithm_run)",
@@ -554,12 +558,43 @@ def _log_undelivered(notifying, recipient_text, process_identifier, transition, 
     )
 
 
+_UPSTREAM_EXECUTE = _event_module.EventAlgorithm._execute
+
+
+def _execute_without_fault_algorithm(self) -> None:
+    """EventAlgorithm._execute, first handling a Reliability change while
+    already in FAULT on an object with no fault algorithm (none of BACpack's
+    has one): upstream reads `self.fault_algorithm.pCurrentReliability` there
+    and raises AttributeError. A change from one fault value to another is a
+    FAULT to FAULT transition, notified (ASHRAE 135 13.2.5). One from
+    NO_FAULT_DETECTED is a rebuilt object being handed its carried fault
+    beside its carried Event_State, and stays quiet."""
+    change = self._what_changed.get("pCurrentReliability")
+    current = self.pCurrentReliability
+    if (
+        change is None
+        or self.fault_algorithm is not None
+        or not self.pEventDetectionEnable
+        or self.pCurrentState != EventState.fault
+        or current in (None, Reliability.noFaultDetected)
+    ):
+        _UPSTREAM_EXECUTE(self)
+        return
+    self._execute_handle = None
+    del self._what_changed["pCurrentReliability"]
+    old = change[0]
+    if old not in (None, Reliability.noFaultDetected) and old != current:
+        self._current_state = EventState.fault
+        self.state_transition(EventState.fault)
+
+
 def _install_import_time_swaps() -> None:
     _local_object_module.inspect = _InspectWithCachedLookup()  # pyright: ignore[reportAttributeAccessIssue]
     _schedule_module.match_date_range = _match_date_range_with_wildcards
     _schedule_module.Null = _ScheduleNull
     _event_module.TimeStamp = _DateTimeStamp
     _event_module.EventAlgorithm.send_notifications = _send_notifications_by_weekday  # pyright: ignore[reportAttributeAccessIssue]
+    _event_module.EventAlgorithm._execute = _execute_without_fault_algorithm  # pyright: ignore[reportAttributeAccessIssue]
     _local_object_module.Object.propertyList = property(_property_list_without_required, _UPSTREAM_PROPERTY_LIST.fset)
 
 

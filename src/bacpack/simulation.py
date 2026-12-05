@@ -276,7 +276,7 @@ def analog_value(
     settings, t: float, state: dict, rng: random.Random, read_source: Callable[[Tuple[str, int]], Optional[float]]
 ) -> Optional[float]:
     """The next analog value, or None when there's nothing to write (a
-    follow source that isn't there)."""
+    follow source that isn't there, or isn't a number)."""
     kind = settings.kind
     if kind == "sine":
         value = settings.center + settings.amplitude * math.sin(2 * math.pi * _position(settings, t))
@@ -302,6 +302,10 @@ def analog_value(
         if source is None:
             return None
         value = source * settings.scale + settings.offset
+        # A source a client wrote NaN to (or an infinite one at scale 0):
+        # NaN never equals the last value, so it would be rewritten every tick.
+        if math.isnan(value):
+            return None
         if settings.noise:
             value += rng.uniform(-settings.noise, settings.noise)
     return _finish(settings, value)

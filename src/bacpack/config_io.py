@@ -33,6 +33,7 @@ from .models import (
     get_or_create_settings,
 )
 from .objects.network_port import validate_network_settings
+from .objects.reserved_names import effective_trend_log_instance
 from .objects.schedule_config import normalize_write_targets
 from .unicode_text import UNSTORABLE_TEXT, has_unpaired_surrogate
 from .trending import release_trend_samples_for_objects, seed_last_notify_record
@@ -161,12 +162,26 @@ def _device_to_dict(device: Device) -> dict:
         "foreign_ttl": device.foreign_ttl,
         "bbmd_peers": device.bbmd_peers,
         "bbmd_links": sorted(link.linked_device_id for link in device.bbmd_links),
-        "objects": [object_to_dict(o) for o in device.objects],
+        "objects": [exported_object_dict(o) for o in device.objects],
     }
 
 
 def object_to_dict(obj: BacnetObject) -> dict:
     return {field: getattr(obj, field) for field in OBJECT_FIELDS}
+
+
+def exported_trend_log_instance(obj: BacnetObject) -> int | None:
+    """What a file says for Trend_Log instance: a trended point's effective one
+    (its fixed one, else its row id), so the number travels with the file
+    instead of becoming a new row id wherever it is imported. An untrended
+    point keeps its stored value."""
+    if not obj.trended:
+        return obj.trend_log_instance
+    return effective_trend_log_instance({"id": obj.id, "trend_log_instance": obj.trend_log_instance})
+
+
+def exported_object_dict(obj: BacnetObject) -> dict:
+    return {**object_to_dict(obj), "trend_log_instance": exported_trend_log_instance(obj)}
 
 
 def export_device_backup(device: Device) -> bytes:
@@ -554,6 +569,10 @@ def sync_config(
         )
     settings_changed = config_connectors.plan_settings(session, settings)
     existing_devices = {d.id: d for d in session.scalars(select(Device)).all()}
+    # A device the file leaves out is deleted, so the file's names are all there will be.
+    _check_planned_names(
+        {row["id"]: row["name"] for row in parsed_devices}, {i: d.name for i, d in existing_devices.items()}
+    )
     _check_planned_links(session, parsed_devices, existing_devices.keys())
     seen_ids = set()
     devices_created, devices_updated, devices_deleted = [], [], []
@@ -648,10 +667,12 @@ def create_devices(session: Session, parsed_devices: List[dict]) -> dict:
     updating nothing (sync_config deletes every device a file omits). Same
     checks as sync_config's create path; the caller holds the locks and
     commits."""
-    existing_ids = set(session.scalars(select(Device.id)))
+    saved_names = dict(session.execute(select(Device.id, Device.name)).all())
+    existing_ids = set(saved_names)
     for row in parsed_devices:
         if row["id"] in existing_ids:
             raise ConfigImportError(f"device {row['id']} already exists")
+    _check_planned_names({**saved_names, **{row["id"]: row["name"] for row in parsed_devices}}, saved_names)
     _check_planned_links(session, parsed_devices, existing_ids)
     objects_by_device: dict[int, dict] = {}
     for row in parsed_devices:
@@ -662,6 +683,14 @@ def create_devices(session: Session, parsed_devices: List[dict]) -> dict:
 
 def _network_columns(device_row: dict) -> dict:
     return {key: device_row.get(key, NETWORK_DEFAULTS[key]) for key in NETWORK_KEYS if key != "bbmd_links"}
+
+
+def _check_planned_names(planned: Dict[int, str], saved: Dict[int, str]) -> None:
+    """Refuses a new or renamed device whose name another device will have
+    once the import has run (object_config.find_planned_device_name_clash)."""
+    problem = object_config.find_planned_device_name_clash(planned, saved)
+    if problem is not None:
+        raise ConfigImportError(problem)
 
 
 def _check_planned_links(session: Session, parsed_devices: List[dict], server_ids: Iterable[int]) -> None:
@@ -784,7 +813,13 @@ def apply_device_restore(session: Session, device: Device, data: bytes) -> dict:
         {d.id for d in session.scalars(select(Device))},
     )
 
-    device.name = parsed["name"]
+    # A name another device has is not applied: the rest of the restore is,
+    # and the device keeps the name it has.
+    name_kept = None
+    if object_config.find_device_name_clash(session, parsed["name"], device_id=device.id) is None:
+        device.name = parsed["name"]
+    else:
+        name_kept = parsed["name"]
     device.description = parsed["description"]
     device.location = parsed["location"]
     device.vendor_identifier = parsed["vendor_identifier"]
@@ -799,6 +834,7 @@ def apply_device_restore(session: Session, device: Device, data: bytes) -> dict:
         "connectors_updated": connector_plan.updated,
         "connector_mappings": connector_plan.mappings,
         "needs_credentials": connector_plan.needs_credentials,
+        **({} if name_kept is None else {"name_kept": name_kept}),
     }
     device.last_restore_time = timeutil.to_db(device_clock.device_utc_now())
     session.flush()

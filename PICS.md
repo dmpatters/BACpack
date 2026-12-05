@@ -6,7 +6,7 @@ Protocol Implementation Conformance Statement, laid out per ASHRAE 135 Annex A (
 
 - Vendor: BACpack open-source project. The vendor identifier and vendor name are set per device.
 - Product name: BACpack
-- Product version: 1.0.1
+- Product version: 1.0.2
 - Description: an open-source BACnet/IP server, a device simulator and gateway for testing BAS/BMS clients and integrations.
 - No redundancy or high availability.
 

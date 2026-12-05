@@ -9,6 +9,7 @@ from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BeforeValidator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -43,7 +44,9 @@ def get_object_trend(
     engine: EngineManager = Depends(get_engine),
 ):
     get_object_or_404(session, device_id, object_id)
-    return fetch_samples(engine.session_factory, object_id, limit=limit)
+    # Rendered here, in the worker thread: a bare list would be encoded by
+    # FastAPI on the event loop, about 0.3 s for a full log on a small machine.
+    return JSONResponse(fetch_samples(engine.session_factory, object_id, limit=limit))
 
 
 # A query string reads an unencoded "+" as a space, so "+02:00" arrives as " 02:00".

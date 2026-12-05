@@ -151,6 +151,14 @@ def test_follow_reads_its_source():
     assert _analog(follow, 0, read_source=lambda identifier: None) is None
 
 
+def test_follow_has_nothing_to_write_for_a_source_that_isnt_a_number():
+    follow = {"kind": "follow", "source": "analog-value:3", "scale": 2, "offset": 1, "min": 0, "max": 100}
+    assert _analog(follow, 0, read_source=lambda identifier: math.nan) is None
+    at_zero = {**follow, "scale": 0}
+    assert _analog(at_zero, 0, read_source=lambda identifier: math.inf) is None
+    assert _analog(follow, 0, read_source=lambda identifier: math.inf) == 100.0
+
+
 def test_binary_square_and_random():
     square = parse_simulation("binary-value", {"kind": "square", "period_s": 100, "duty": 0.3})
     assert [binary_value(square, t, {}, random.Random(1)) for t in (1000, 1029, 1030, 1099)] == [1, 1, 0, 0]

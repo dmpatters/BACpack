@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlanChangedError, edeApi } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, edeApi } from "../api/endpoints";
 import type { EdeDeviceChoice, EdeDevicePlan, EdeReadResult } from "../api/types";
 import { errorMessage } from "./Banner";
 import Button from "./Button";
@@ -55,14 +55,28 @@ function ImportEdeBody() {
   const [filesVersion, setFilesVersion] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
   const [replanned, setReplanned] = useState(false);
+  // Why the files were cleared: one changed on disk after it was picked.
+  const [changedError, setChangedError] = useState<FileChangedError | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textsRef = useRef<HTMLInputElement>(null);
 
+  // A read is for the files it was sent; one that lands after either file
+  // changed is dropped, so its rows never sit beside a newer file's devices.
+  type ReadInputs = { f: File; texts: File | null };
+  const latest = useRef({ file, stateTexts });
+  latest.current = { file, stateTexts };
+  const isLatest = (vars: ReadInputs) => vars.f === latest.current.file && vars.texts === latest.current.stateTexts;
   const read = useMutation({
-    mutationFn: ({ f, texts }: { f: File; texts: File | null }) => edeApi.read(f, texts),
-    onSuccess: (result: EdeReadResult) =>
-      setRows(result.devices.map((d) => ({ instance: d.instance, ticked: true, id: String(d.instance), name: d.name }))),
-    onError: () => setRows([]),
+    mutationFn: ({ f, texts }: ReadInputs) => edeApi.read(f, texts),
+    onSuccess: (result: EdeReadResult, vars) => {
+      if (!isLatest(vars)) return;
+      setRows(result.devices.map((d) => ({ instance: d.instance, ticked: true, id: String(d.instance), name: d.name })));
+    },
+    onError: (err, vars) => {
+      if (!isLatest(vars)) return;
+      setRows([]);
+      forgetChanged(err);
+    },
   });
   const readResult = read.data ?? null;
 
@@ -80,6 +94,7 @@ function ImportEdeBody() {
   });
   // The plan on screen is for what the rows say now, not an edit ago.
   const current = plannable && settledKey === choicesKey && plan.isSuccess && !plan.isFetching;
+  useEffect(() => forgetChanged(plan.error), [plan.error]);
 
   const create = useMutation({
     mutationFn: () => edeApi.create(file as File, stateTexts, choices, plan.data?.plan_digest),
@@ -90,10 +105,22 @@ function ImportEdeBody() {
       navigate(device_ids.length === 1 ? `/devices/${device_ids[0]}` : "/devices");
     },
     onError: (err) => {
+      forgetChanged(err);
       // The file or the devices changed since the preview: show the fresh plan.
       if (err instanceof PlanChangedError) plan.refetch().then(() => setReplanned(true));
     },
   });
+
+  // Clears the input of each file that changed on disk, so picking the same
+  // file again fires a change, and reads again with the files left.
+  function forgetChanged(err: unknown) {
+    if (!(err instanceof FileChangedError)) return;
+    const gone = (field: string) => err.fields.includes(field);
+    if (gone("file") && fileRef.current) fileRef.current.value = "";
+    if (gone("state_texts") && textsRef.current) textsRef.current.value = "";
+    chooseFiles(gone("file") ? null : latest.current.file, gone("state_texts") ? null : latest.current.stateTexts);
+    setChangedError(err);
+  }
 
   function reset() {
     setFile(null);
@@ -106,8 +133,10 @@ function ImportEdeBody() {
   }
 
   function chooseFiles(f: File | null, texts: File | null) {
+    latest.current = { file: f, stateTexts: texts };
     setFile(f);
     setStateTexts(texts);
+    setChangedError(null);
     setFilesVersion((v) => v + 1);
     setReplanned(false);
     create.reset();
@@ -155,6 +184,7 @@ function ImportEdeBody() {
         </Field>
       </FormGrid>
 
+      {changedError && <ErrorBlock lead="Couldn't use the file:">{changedError.message}</ErrorBlock>}
       {read.isPending && <Loading what="the file" />}
       {read.isError && <ErrorBlock lead="Couldn't read the file:">{errorMessage(read.error)}</ErrorBlock>}
 

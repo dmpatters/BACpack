@@ -95,11 +95,11 @@ describe("DeviceNetworkRole", () => {
   });
 
   it("judges a device on the server default by that address", async () => {
-    vi.mocked(settingsApi.get).mockResolvedValue({ bind_address: "192.168.1.222/24:47810" } as never);
+    vi.mocked(settingsApi.get).mockResolvedValue({ bind_address: "192.168.1.62/24:47810" } as never);
     vi.mocked(devicesApi.list).mockResolvedValue([THIS, summary(599006, "OnDefault", null)]);
     renderRole({ ...THIS, network_role: "bbmd" });
     const onDefault = await screen.findByRole("checkbox", {
-      name: "OnDefault (599006) · 192.168.1.222/24 · UDP 47810 (default)",
+      name: "OnDefault (599006) · 192.168.1.62/24 · UDP 47810 (default)",
     });
     expect(onDefault).toBeDisabled();
     expect(onDefault).toHaveAccessibleDescription("already on this device's network");
@@ -154,6 +154,24 @@ describe("DeviceNetworkRole", () => {
       599001,
       expect.objectContaining({ network_role: "foreign", foreign_bbmd: "192.168.1.5:47808", foreign_ttl: 120 })
     );
+  });
+
+  it.each(["", "0"])("a lifetime of %j left under another role saves the stored one", async (typed) => {
+    const user = userEvent.setup();
+    renderRole({ ...THIS, foreign_ttl: 300 });
+    await user.selectOptions(await screen.findByLabelText("Network role"), "foreign");
+    await user.clear(screen.getByLabelText("Registration lifetime (s)"));
+    if (typed) await user.type(screen.getByLabelText("Registration lifetime (s)"), typed);
+    await user.selectOptions(screen.getByLabelText("Network role"), "normal");
+    await user.click(screen.getByRole("button", { name: "Save network role" }));
+
+    expect(devicesApi.update).toHaveBeenCalledWith(
+      599001,
+      expect.objectContaining({ network_role: "normal", foreign_ttl: 300 })
+    );
+    expect(await screen.findByText("Network role saved. Applies on start.")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Network role"), "foreign");
+    expect(screen.getByLabelText("Registration lifetime (s)")).toHaveValue(300);
   });
 
   it("shows a refused save", async () => {

@@ -25,6 +25,10 @@ Object edits apply to a running device. **Restart serving** is needed only after
 
 The tabs are **General**, **Trending** (interval or COV, kept as a native Trend_Log, CSV export) and, where they apply, **Alarming**, **Recipients** (notification classes), **Schedule**, **Dates** (calendars) and **Simulation**.
 
+![An analog input's Alarming tab, the point in high-limit alarm](../images/object-alarming.png)
+
+![An analog input's Trending tab, with ten minutes of 5-second samples](../images/object-trending.png)
+
 ## Connectors
 
 `/connectors` has HTTP pull connectors (JSON path or plain text, scale, offset or value map, basic or bearer auth) and BACnet connectors (read, write or proxy mappings to one remote device).

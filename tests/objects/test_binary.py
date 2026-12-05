@@ -158,6 +158,22 @@ async def test_binary_input_out_of_service_rejects_out_of_range_write(alarming):
     await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, 1))
     assert str(obj.presentValue) == "active"
 
-    with pytest.raises(PropertyError):
+    with pytest.raises(PropertyError) as exc:
         await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, 7))
+    assert exc.value.errorCode == "value-out-of-range"
     assert str(obj.presentValue) == "active"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alarming", [False, True])
+@pytest.mark.parametrize("value", [1, 7])
+async def test_binary_input_in_service_refuses_any_present_value_write(alarming, value):
+    # In service an Input's Present_Value isn't writable, so even a value out
+    # of range is refused for that, as an Analog Input's is.
+    extra = dict(alarming_enabled=True, notification_class_instance=1, alarm_value=True) if alarming else {}
+    obj = build_bacnet_object(BacnetObject(object_type="binary-input", instance_number=1, name="BI-1", **extra))
+
+    with pytest.raises(PropertyError) as exc:
+        await obj.write_property(PropertyIdentifier.presentValue, _typed(obj, value))
+    assert exc.value.errorCode == "writeAccessDenied"
+    assert str(obj.presentValue) == "inactive"

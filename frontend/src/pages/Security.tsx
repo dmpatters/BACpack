@@ -70,17 +70,21 @@ function LoginSection({ login }: { login: LoginSettings }) {
 function UsernameForm({ current }: { current: string }) {
   const refresh = useRefreshLogin();
   const [username, setUsername] = useState(current);
-  const dirty = username !== current;
+  // The server keeps the name trimmed, so spaces around it are no change.
+  const dirty = username.trim() !== current;
   useUnsavedChanges(dirty, PAGE);
   const save = useMutation({
-    mutationFn: () => loginSettingsApi.update({ username: username.trim() }),
-    onSuccess: refresh,
+    mutationFn: (name: string) => loginSettingsApi.update({ username: name }),
+    onSuccess: (_data, name) => {
+      setUsername((typed) => (typed.trim() === name ? name : typed));
+      refresh();
+    },
   });
   return (
     <Form
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate();
+        save.mutate(username.trim());
       }}
     >
       <Fieldset legend="Username">

@@ -14,6 +14,8 @@ It reads EDE files saved as CSV (`;` or `,` separated, UTF-8 or Windows-1252). S
 4. Check the preview. Nothing is saved yet. A problem that would stop creation, such as an instance or name already in use, shows in red and **Create** waits until you change it.
 5. Click **Create device** (or **Create devices**). Every ticked device is saved stopped, in one go. If one can't be saved, none is.
 
+![The Import EDE panel listing two devices from the file, with object counts by type](../images/ede-import.png)
+
 Every new device uses the server's default bind address and port, so only one can run at a time. Starting a second offers **Use port**.
 
 ## Into an existing device

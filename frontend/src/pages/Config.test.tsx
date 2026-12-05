@@ -6,12 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import Config, { applySummary, planHeadline } from "./Config";
 import { expectNamedControls } from "../testing/controls";
 import { inSettingsColumn } from "../testing/columns";
-import { PlanChangedError, configApi } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, configApi } from "../api/endpoints";
 import type { ConfigSyncPlan } from "../api/types";
 
 vi.mock("../api/endpoints", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/endpoints")>();
   return {
+    FileChangedError: actual.FileChangedError,
     PlanChangedError: actual.PlanChangedError,
     configApi: { exportUrl: () => "/api/config/export", import: vi.fn() },
   };
@@ -342,5 +343,36 @@ describe("Config preview in flight", () => {
 
     await act(async () => land(plan("old", [])));
     expect(screen.queryByRole("group", { name: "Plan" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Config file changed on disk", () => {
+  beforeEach(() => vi.mocked(configApi.import).mockReset());
+
+  it("says so and clears the input, so the same file can be picked again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockRejectedValueOnce(new FileChangedError(["file"]))
+      .mockResolvedValueOnce(plan("abc", []));
+    renderConfig();
+    const file = await previewFile(user);
+    expect(await screen.findByText(/the file changed after it was picked\. Pick it again/)).toBeInTheDocument();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input.files).toHaveLength(0);
+    await user.upload(input, file);
+    expect(screen.queryByText(/changed after it was picked/)).not.toBeInTheDocument();
+  });
+
+  it("an apply refused for a changed file drops the plan and the file", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockResolvedValueOnce(plan("abc", []))
+      .mockRejectedValueOnce(new FileChangedError(["file"]));
+    renderConfig();
+    await previewFile(user);
+    await applyInDialog(user);
+    expect(await screen.findByText(/the file changed after it was picked/)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Plan" })).not.toBeInTheDocument();
+    expect((document.querySelector('input[type="file"]') as HTMLInputElement).files).toHaveLength(0);
   });
 });

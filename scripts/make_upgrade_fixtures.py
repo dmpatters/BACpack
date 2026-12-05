@@ -30,6 +30,7 @@ for entry in (ROOT, ROOT / "src"):
     if str(entry) not in sys.path:
         sys.path.insert(0, str(entry))
 
+from sqlalchemy import UniqueConstraint  # noqa: E402
 from sqlalchemy.sql.elements import ClauseElement  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
@@ -200,6 +201,77 @@ def schema_fingerprint() -> dict:
     return result
 
 
+def _normal_ondelete(value) -> str:
+    return (value or "NO ACTION").upper()
+
+
+def schema_constraints() -> dict:
+    """What the code's models say each table's keys hold: primary-key columns,
+    indexes and unique constraints (columns and uniqueness, not names: SQLite
+    names a unique constraint's index itself), and foreign keys with ondelete.
+    create_all skips a table that exists and add_missing_columns adds only
+    columns, so a change here reaches an upgraded database only by a migration."""
+    from bacpack.db import Base
+
+    result = {}
+    for table in Base.metadata.sorted_tables:
+        indexes = {
+            (tuple(column.name for column in index.columns), bool(index.unique)) for index in table.indexes
+        }
+        for constraint in table.constraints:
+            if isinstance(constraint, UniqueConstraint):
+                indexes.add((tuple(column.name for column in constraint.columns), True))
+        foreign_keys = {
+            (
+                tuple(element.parent.name for element in constraint.elements),
+                constraint.referred_table.name,
+                tuple(element.column.name for element in constraint.elements),
+                _normal_ondelete(constraint.ondelete),
+            )
+            for constraint in table.foreign_key_constraints
+        }
+        result[f"{table.schema or 'main'}.{table.name}"] = {
+            "primary_key": [column.name for column in table.primary_key.columns],
+            "indexes": sorted([list(columns), unique] for columns, unique in indexes),
+            "foreign_keys": sorted([list(f[0]), f[1], list(f[2]), f[3]] for f in foreign_keys),
+        }
+    return result
+
+
+def saved_constraints(db_file: Path, schema: str) -> dict:
+    """schema_constraints' shape, read from a database file a release saved,
+    for the tables the current models know in that schema."""
+    known = {
+        name.split(".", 1)[1] for name in schema_constraints() if name.split(".", 1)[0] == schema
+    }
+    result = {}
+    with closing(sqlite3.connect(db_file)) as connection:
+        for name in sorted(known):
+            quoted = f'"{name}"'
+            columns = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+            if not columns:
+                continue
+            indexes = set()
+            for _seq, index_name, unique, origin, _partial in connection.execute(f"PRAGMA index_list({quoted})"):
+                if origin == "pk":
+                    continue
+                cols = tuple(row[2] for row in connection.execute(f'PRAGMA index_info("{index_name}")'))
+                indexes.add((cols, bool(unique)))
+            foreign_keys = {}
+            for row in connection.execute(f"PRAGMA foreign_key_list({quoted})"):
+                group = foreign_keys.setdefault(row[0], {"table": row[2], "on_delete": _normal_ondelete(row[6]), "pairs": []})
+                group["pairs"].append((row[3], row[4]))
+            result[f"{schema}.{name}"] = {
+                "primary_key": [row[1] for row in sorted((c for c in columns if c[5]), key=lambda c: c[5])],
+                "indexes": sorted([list(cols), unique] for cols, unique in indexes),
+                "foreign_keys": sorted(
+                    [[p[0] for p in g["pairs"]], g["table"], [p[1] for p in g["pairs"]], g["on_delete"]]
+                    for g in foreign_keys.values()
+                ),
+            }
+    return result
+
+
 def _stored(naive_utc: dt.datetime) -> str:
     """The text SQLAlchemy keeps a naive-UTC DateTime as."""
     return naive_utc.strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -347,6 +419,7 @@ def build_set(out_dir: Path, *, provisional: bool = True, release: str = "1.0.0"
         "history_schema_version": history_version,
         "config_version": config_io.CONFIG_VERSION,
         "schema_fingerprint": schema_fingerprint(),
+        "schema_constraints": schema_constraints(),
         "login": {"username": USERNAME, "password": PASSWORD},
         "api_key": api_key,
         "devices": devices,

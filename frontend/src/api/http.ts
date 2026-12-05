@@ -63,6 +63,12 @@ export function setAuthHandlers(handlers: AuthHandlers): void {
 const LOGIN_REQUIRED = "login required";
 const SETUP_REQUIRED = "setup_required";
 
+// Every call that bypasses request() (a file upload) reports these too.
+export function reportAuthFailure(status: number, code: string | undefined): void {
+  if (status === 401 && code === LOGIN_REQUIRED) authHandlers.onUnauthorized?.();
+  if (status === 403 && code === SETUP_REQUIRED) authHandlers.onSetupRequired?.();
+}
+
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404;
 }
@@ -89,8 +95,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // non-JSON error body -- fall back to statusText
     }
-    if (res.status === 401 && code === LOGIN_REQUIRED) authHandlers.onUnauthorized?.();
-    if (res.status === 403 && code === SETUP_REQUIRED) authHandlers.onSetupRequired?.();
+    reportAuthFailure(res.status, code);
     const retryAfter = Number(res.headers.get("retry-after"));
     throw new ApiError(detail, res.status, code, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
   }

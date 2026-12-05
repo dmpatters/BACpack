@@ -9,7 +9,7 @@ No web imports and no event loop: the device process imports this too."""
 from __future__ import annotations
 
 import logging
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import DatabaseError
@@ -236,15 +236,52 @@ def check_saved_row(session_factory, object_id: Optional[int], changes: dict) ->
         raise ValueError(problem)
 
 
+def device_name_taken_message(name: str) -> str:
+    return f"a device named {name!r} already exists"
+
+
+def find_device_name_clash(session, name: str, *, device_id: Optional[int] = None) -> Optional[str]:
+    """A message if another device already has `name` (exact match), else None.
+    Names are unique among devices only for a new or changed name: `device_id`
+    is the device being saved, which is no clash with itself, and a device
+    keeping the name it has saved isn't checked, so one that already shares
+    its name keeps saving its other changes until the name changes."""
+    if device_id is not None and session.scalar(select(Device.name).where(Device.id == device_id)) == name:
+        return None
+    query = select(Device.id).where(Device.name == name)
+    if device_id is not None:
+        query = query.where(Device.id != device_id)
+    if session.scalar(query.limit(1)) is None:
+        return None
+    return device_name_taken_message(name)
+
+
+def find_planned_device_name_clash(planned: Mapping[int, str], saved: Mapping[int, str]) -> Optional[str]:
+    """For an import that sets many devices at once: `planned` is each
+    device's name once the import has run, `saved` its name now. A message
+    if a new or renamed device would share its name with another planned
+    device, else None; devices keeping a shared name are left alone."""
+    holders: dict[str, int] = {}
+    for name in planned.values():
+        holders[name] = holders.get(name, 0) + 1
+    for device_id, name in planned.items():
+        if holders[name] > 1 and saved.get(device_id) != name:
+            return device_name_taken_message(name)
+    return None
+
+
 def check_saved_device_name(session_factory, device_id: int, new_name: str) -> None:
     """For a BACnet Object_Name write on the Device: ValueError if the
-    device's saved objects wouldn't build under `new_name`."""
+    device's saved objects wouldn't build under `new_name`, or another saved
+    device already has it."""
     if session_factory is None:
         return
     try:
         with session_factory() as session:
             objects = session.scalars(select(BacnetObject).filter_by(device_id=device_id)).all()
             problem = check_device(new_name, [row_from_object(obj) for obj in objects])
+            if problem is None:
+                problem = find_device_name_clash(session, new_name, device_id=device_id)
     except DatabaseError as exc:  # OperationalError included; a programming error stays loud
         _log_unchecked(f"device {device_id}'s name", exc)
         return

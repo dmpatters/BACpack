@@ -68,6 +68,7 @@ from .clock_sync import apply_clock_offset, bacnet_datetime_fields
 from .config_io import apply_device_restore, export_device_backup
 from .db import lock_both_files
 from .models import WILDCARD_DEVICE_INSTANCE, Device
+from .log_names import device_ref, quote
 from .objects.alarm_config import state_group_index, time_stamp_matches
 from .objects.notification_class import ListElementError, RecipientListEditable
 from .objects.trend_log import read_trend_window
@@ -239,6 +240,8 @@ class LoggingApplication(Application):
     _password_lock: Optional[asyncio.Lock] = None
     _password_waiting: int = 0
     _password_refused: int = 0
+    _password_refused_from: Optional[set] = None
+    _password_refused_last: str = ""
     _password_refusal_timer: Optional[asyncio.TimerHandle] = None
     applying_restore: bool = False
 
@@ -694,7 +697,7 @@ class LoggingApplication(Application):
         process: they set process_status="reinitializing", _serve_device's
         stop check exits cleanly, and the parent's health check respawns it.
         """
-        async with self._password_turn():
+        async with self._password_turn(str(apdu.pduSource)):
             self.traffic_log.add(
                 "reinitialize-device", f"{apdu.pduSource} -> {apdu.reinitializedStateOfDevice}"
             )
@@ -717,12 +720,12 @@ class LoggingApplication(Application):
         return self._password_lock
 
     @contextlib.asynccontextmanager
-    async def _password_turn(self):
+    async def _password_turn(self, source: str):
         """A turn at _password_order_lock. With MAX_PASSWORD_WAITERS requests
         already waiting, the request is refused at once with an Abort (out of
         resources), before any database read or hash check."""
         if self._password_waiting >= MAX_PASSWORD_WAITERS:
-            self._note_password_refusal()
+            self._note_password_refusal(source)
             raise OutOfResources("too many requests waiting for the password check")
         lock = self._password_order_lock()
         self._password_waiting += 1
@@ -735,15 +738,21 @@ class LoggingApplication(Application):
         finally:
             lock.release()
 
-    def _note_password_refusal(self) -> None:
-        """Logs the refusals once a minute, with their count, not per packet:
-        the first at once, the rest when its minute ends, so a burst that
-        stops is still counted in full."""
+    def _note_password_refusal(self, source: str) -> None:
+        """Logs the refusals once a minute, with their count and where they
+        came from, not per packet: the first at once, the rest when its minute
+        ends, so a burst that stops is still counted in full."""
         if self._password_refusal_timer is None:
-            security_log.bacnet_password_queue_full(1)
+            security_log.bacnet_password_queue_full(1, 1, source)
             self._start_refusal_window()
         else:
             self._password_refused += 1
+            sources = self._password_refused_from
+            if sources is None:
+                sources = self._password_refused_from = set()
+            if len(sources) < security_log.PASSWORD_REFUSAL_SOURCES_COUNTED:
+                sources.add(source)
+            self._password_refused_last = source
 
     def _start_refusal_window(self) -> None:
         self._password_refusal_timer = asyncio.get_running_loop().call_later(
@@ -753,8 +762,11 @@ class LoggingApplication(Application):
     def _end_refusal_window(self) -> None:
         self._password_refusal_timer = None
         if self._password_refused:
-            security_log.bacnet_password_queue_full(self._password_refused)
+            security_log.bacnet_password_queue_full(
+                self._password_refused, len(self._password_refused_from or ()), self._password_refused_last
+            )
             self._password_refused = 0
+            self._password_refused_from = None
             self._start_refusal_window()
 
     async def _require_bacnet_password(self, apdu, service: str) -> None:
@@ -896,6 +908,12 @@ class LoggingApplication(Application):
             len(summary["updated"]),
             len(summary["deleted"]),
         )
+        kept = summary.get("name_kept")
+        if kept is not None:
+            own_name = self.device_object.objectName  # pyright: ignore[reportOptionalMemberAccess] -- set before any request
+            note = f"{device_ref(device_id, own_name)} kept its name: another device has the backup's name {quote(kept)}"
+            logger.warning("restore: %s", note)
+            self.traffic_log.add("restore-name-kept", note)
 
     @staticmethod
     def _write_restore(session_factory, device_id: int, data: bytes) -> dict:
@@ -974,7 +992,7 @@ class LoggingApplication(Application):
         """DM-DCC-B. bacpypes3's own DeviceCommunicationControlServices would
         crash on Disable (it writes a nonexistent self.smap).
         """
-        async with self._password_turn():
+        async with self._password_turn(str(apdu.pduSource)):
             self.traffic_log.add(
                 "device-communication-control", f"{apdu.pduSource} -> {apdu.enableDisable}"
             )

@@ -266,3 +266,27 @@ async def test_object_name_of_the_network_port_or_a_trend_log_is_refused(session
         await app.device_object.write_property("objectName", CharacterString(name))
     assert excinfo.value.errorCode == "duplicate-name"
     assert _saved(session_factory, "name") == "Test Device"
+
+
+@pytest.mark.asyncio
+async def test_object_name_of_another_device_on_this_server_is_refused(session_factory):
+    app = await _build(session_factory)
+    with session_factory() as session:
+        session.add(Device(id=599002, name="Other Device", vendor_identifier=999))
+        session.commit()
+    with pytest.raises(PropertyError) as excinfo:
+        await app.device_object.write_property("objectName", CharacterString("Other Device"))
+    assert excinfo.value.errorCode == "duplicate-name"
+    assert _saved(session_factory, "name") == "Test Device"
+
+
+@pytest.mark.asyncio
+async def test_a_device_sharing_its_name_still_saves_its_own_name_and_other_properties(session_factory):
+    app = await _build(session_factory)
+    with session_factory() as session:
+        session.add(Device(id=599002, name="Test Device", vendor_identifier=999))
+        session.commit()
+    await app.device_object.write_property("objectName", CharacterString("Test Device"))
+    await app.device_object.write_property("description", CharacterString("changed"))
+    assert _saved(session_factory, "name") == "Test Device"
+    assert _saved(session_factory, "description") == "changed"

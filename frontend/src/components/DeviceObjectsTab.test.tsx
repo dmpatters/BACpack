@@ -93,6 +93,19 @@ describe("DeviceObjectsTab", () => {
     expect(screen.getAllByRole("row")).toHaveLength(2); // header + Pump run
   });
 
+  it("lets go of a type filter once its last object is deleted", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValueOnce([a, b, c] as never).mockResolvedValue([a, b] as never);
+    vi.mocked(objectsApi.remove).mockResolvedValue(undefined as never);
+    const user = renderTab();
+    await screen.findByText("AV-A");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Object type" }), "binary-value");
+    await user.click(within(screen.getByText("Pump run").closest("tr")!).getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete object" }));
+    expect(await screen.findByText("2 objects")).toBeInTheDocument();
+    expect(screen.getByText("AV-A")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Object type" })).toHaveValue("");
+  });
+
   it("sorts by name from the keyboard", async () => {
     vi.mocked(objectsApi.list).mockResolvedValue([b, c, a] as never);
     const user = renderTab();

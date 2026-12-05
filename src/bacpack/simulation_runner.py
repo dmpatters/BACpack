@@ -178,7 +178,7 @@ class SimulationRunner:
                 object_id,
                 f"device {self.device_id}: {log_names.object_ref(object_type, instance, name)} has no value to write "
                 "(follow source not in the running "
-                "device, or none of its states fit the object)",
+                "device or not a number, or none of its states fit the object)",
             )
             return
         if value != tracked.last and await write_feed_value(live, value):

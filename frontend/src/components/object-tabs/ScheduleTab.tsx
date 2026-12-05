@@ -19,7 +19,7 @@ import ScheduleGrid from "../ScheduleGrid";
 import StateEditor from "../StateEditor";
 import ValueControl from "../ValueControl";
 import { duplicateTimes, firstOtherValue, nextEntryTime, timeProblem, type ValueNaming } from "../../utils/scheduleGrid";
-import { renumberValue, scheduleStates, stateProblems } from "../../utils/stateNames";
+import { editedStateProblem, renumberValue, scheduleStates } from "../../utils/stateNames";
 import { unitShort, unitSuffix } from "../../utils/units";
 import { bacnetWritableHelp, canBeScheduleWriteTarget, valueProblem } from "../../utils/objectTypes";
 import { WEEKDAY_NAMES } from "../../utils/calendarDates";
@@ -348,7 +348,7 @@ function ScheduleEditor({
 
   function scheduleProblem(): string | null {
     if (valueType === "multi-state") {
-      const states = stateProblems(stateText).message;
+      const states = editedStateProblem(stateText, baseline.stateText);
       if (states) return states;
     }
     const fits = (value: string | null) => valueProblem(value ?? "", valueType, stateText.length);

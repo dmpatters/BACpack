@@ -11,6 +11,10 @@ from .log_names import quote
 
 logger = logging.getLogger("bacpack.security")
 
+# Distinct addresses counted in one refusal window, so a flood from spoofed
+# addresses can't grow the count without end.
+PASSWORD_REFUSAL_SOURCES_COUNTED = 1000
+
 
 def login_ok(ip: str, username: str) -> None:
     logger.info("login: %s signed in from %s", quote(username), ip)
@@ -85,8 +89,14 @@ def bacnet_password_failed(source: str, service: str) -> None:
     logger.warning("%s refused: wrong or missing password from %s", service, source)
 
 
-def bacnet_password_queue_full(refused: int) -> None:
+def bacnet_password_queue_full(refused: int, sources: int, last: str) -> None:
+    """`sources`: how many addresses sent them (counted up to a cap), `last`
+    the last one."""
+    if sources <= 1:
+        origin = f"from {last}"
+    else:
+        origin = f"from {sources}{'+' if sources >= PASSWORD_REFUSAL_SOURCES_COUNTED else ''} addresses, the last {last}"
     logger.warning(
-        "DeviceCommunicationControl/ReinitializeDevice refused %d request%s: too many waiting for the password check",
-        refused, "" if refused == 1 else "s",
+        "DeviceCommunicationControl/ReinitializeDevice refused %d request%s %s: too many waiting for the password check",
+        refused, "" if refused == 1 else "s", origin,
     )

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { PlanChangedError, configApi } from "../api/endpoints";
+import { FileChangedError, PlanChangedError, configApi } from "../api/endpoints";
 import type { ConfigSyncPlan } from "../api/types";
 import Button, { buttonClass } from "../components/Button";
 import PageHeader from "../components/PageHeader";
@@ -79,13 +79,23 @@ export default function Config() {
   // file was chosen is dropped.
   const chosen = useRef(file);
   chosen.current = file;
+  // A file changed on disk since it was picked: clear the input, so picking
+  // the same file again fires a change. The error stays on screen until then.
+  const forgetChanged = (err: unknown) => {
+    if (!(err instanceof FileChangedError)) return;
+    setPlan(null);
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
   const preview = useMutation({
     mutationFn: (f: File) => configApi.import(f, true),
     onSuccess: (result, f) => {
       if (f === chosen.current) setPlan(result);
     },
-    onError: (_err, f) => {
-      if (f === chosen.current) setPlan(null);
+    onError: (err, f) => {
+      if (f !== chosen.current) return;
+      setPlan(null);
+      forgetChanged(err);
     },
   });
 
@@ -106,6 +116,7 @@ export default function Config() {
       );
     },
     onError: (err) => {
+      forgetChanged(err);
       // The server's plan no longer matches the preview: show the fresh one.
       if (err instanceof PlanChangedError && file) {
         preview.mutate(file, { onSuccess: () => setReplanned(true) });
@@ -145,6 +156,7 @@ export default function Config() {
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
                   setPlan(null);
+                  preview.reset();
                   apply.reset();
                 }}
               />

@@ -10,8 +10,9 @@ vi.mock("../api/endpoints", () => ({
   engineApi: { restartAll: vi.fn() },
 }));
 
-function renderButton(onNotice: (n: Notice) => void) {
+function renderButton(onNotice: (n: Notice) => void, devices?: { id: number; name: string }[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (devices) client.setQueryData(["devices"], devices);
   return render(
     <QueryClientProvider client={client}>
       <RestartAllButton onNotice={onNotice} />
@@ -59,7 +60,23 @@ describe("RestartAllButton", () => {
     expect(onNotice).toHaveBeenLastCalledWith({
       type: "error",
       message:
-        "restarted 1 of 2 running devices: unable to start device 1: Address 192.0.2.1 is not assigned",
+        "restarted 1 of 2 running devices: device 1: unable to start device 1: Address 192.0.2.1 is not assigned",
+    });
+  });
+
+  it("names a failed device by its name when the page has the device list", async () => {
+    vi.mocked(engineApi.restartAll).mockResolvedValue({
+      restarted: [2],
+      failed: [{ device_id: 1, error: "process was not found (no server was tracking it)" }],
+    });
+    const onNotice = vi.fn();
+    renderButton(onNotice, [{ id: 1, name: "AHU-1" }, { id: 2, name: "VAV-2" }]);
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Restart all running devices" }));
+
+    expect(onNotice).toHaveBeenLastCalledWith({
+      type: "error",
+      message: "restarted 1 of 2 running devices: AHU-1: process was not found (no server was tracking it)",
     });
   });
 

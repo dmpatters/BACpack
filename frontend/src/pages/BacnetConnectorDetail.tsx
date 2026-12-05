@@ -770,6 +770,17 @@ function MappingForm({
           } else {
             body.priority = Number(priority);
           }
+          // The form has no array index field: one set through the API or an
+          // import belongs to the point it was set on, not to a new one.
+          if (
+            initial &&
+            initial.remote_array_index !== null &&
+            (body.remote_object_type !== initial.remote_object_type ||
+              body.remote_object_instance !== initial.remote_object_instance ||
+              body.remote_property !== initial.remote_property)
+          ) {
+            body.remote_array_index = null;
+          }
           onSubmit(body);
         }}
       >

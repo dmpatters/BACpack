@@ -6,7 +6,7 @@ Simulated BACnet devices to test your BMS against. BACpack runs BACnet/IP device
 
 ![The Devices page with the sample building's four devices running](docs/images/devices-page.png)
 
-Current release: **`1.0.1`** (see [CHANGELOG.md](CHANGELOG.md)). [MIT licensed](LICENSE). Every device meets the B-BC profile. The About page lists each BIBB, and [PICS.md](PICS.md) is the conformance statement.
+Current release: **`1.0.2`** (see [CHANGELOG.md](CHANGELOG.md)). [MIT licensed](LICENSE). Every device meets the B-BC profile. The About page lists each BIBB, and [PICS.md](PICS.md) is the conformance statement.
 
 BACpack has no redundancy or high availability, so plan around that if you run it in a live building. Run it on a trusted network.
 

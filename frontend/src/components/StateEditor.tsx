@@ -8,6 +8,7 @@ import {
   STATE_PRESETS,
   addState,
   deleteState,
+  keptAsSaved,
   moveState,
   presetStates,
   referenceText,
@@ -111,6 +112,8 @@ export default function StateEditor({
   };
 
   const problems = stateProblems(names);
+  // A list saved elsewhere that breaks the rule: shown, not blocking, until edited.
+  const asSaved = keptAsSaved(names, savedNames);
 
   return (
     <Fieldset legend={legend}>
@@ -126,7 +129,7 @@ export default function StateEditor({
         <ol className="bp-states" aria-label="State names">
           {names.map((name, i) => {
             const n = i + 1;
-            const problem = problems.rows.has(i);
+            const problem = !asSaved && problems.rows.has(i);
             return (
               <li key={i} className={problem ? "bp-state bp-state--error" : "bp-state"}>
                 <span className="bp-state__n">{n}</span>
@@ -175,7 +178,12 @@ export default function StateEditor({
             );
           })}
         </ol>
-        {problems.message && (
+        {asSaved && problems.message && (
+          <Callout tone="warn">
+            Saved as it came: {[...problems.rows.values()].join(" ")} Editing the states asks for unique names.
+          </Callout>
+        )}
+        {!asSaved && problems.message && (
           <p className="bp-states__error" role="alert">
             {names.length === 0
               ? problems.message

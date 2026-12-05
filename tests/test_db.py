@@ -303,15 +303,41 @@ def test_retention_never_writes_the_main_file(tmp_path, monkeypatch):
     from bacpack.log_capture import prune_old_log_entries
     from bacpack.trending import prune_old_samples, resync_trend_total_sample_count
 
+    import datetime as dt
+
+    from bacpack.models import (
+        BacnetObject, ClientRequest, HistoryCounters, LogEntry, TrendSample, get_or_create_settings,
+    )
+
     path = tmp_path / "t.db"
     init_db(make_engine(path))
     monkeypatch.setattr(db_module, "BUSY_TIMEOUT_SECONDS", 0.2)
     factory = make_session_factory(make_engine(path))
+    old = dt.datetime(2020, 1, 1)
+    with factory() as session:
+        settings = get_or_create_settings(session)
+        settings.trend_retention_days = 7
+        settings.log_retention_days = 7
+        device = Device(id=1, name="D")
+        obj = BacnetObject(device=device, object_type="analog-value", instance_number=1, name="AV-1")
+        session.add_all([device, obj])
+        session.commit()
+        object_id = obj.id
+    with factory() as session:
+        session.add_all([
+            TrendSample(object_id=object_id, sequence=1, value=1.0, timestamp=old),
+            LogEntry(timestamp=old, level="INFO", logger_name="x", message="m"),
+            ClientRequest(device_id=1, kind="who-is", params={}, created_at=old),
+        ])
+        # The counter disagrees with the one real row, so the resync has a correction to write.
+        session.merge(HistoryCounters(id=1, trend_total_sample_count=40))
+        session.commit()
     blocker = sqlite3.connect(path)
     blocker.execute("BEGIN IMMEDIATE")
     try:
-        for prune in (prune_old_samples, prune_old_log_entries, prune_old_client_requests, resync_trend_total_sample_count):
-            prune(factory)
+        removed = [prune(factory) for prune in (prune_old_samples, prune_old_log_entries, prune_old_client_requests)]
+        assert removed == [1, 1, 1]
+        assert resync_trend_total_sample_count(factory) != 0
     finally:
         blocker.rollback()
         blocker.close()

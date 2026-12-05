@@ -9,7 +9,6 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ... import object_config
@@ -60,10 +59,6 @@ def _choices(devices: str, parsed: EdeFile) -> List[EdeDeviceChoice]:
     return choices
 
 
-def _name_taken(session: Session, name: str) -> bool:
-    return session.scalar(select(Device.id).where(Device.name == name).limit(1)) is not None
-
-
 def _planned(session: Session, parsed: EdeFile, choices: List[EdeDeviceChoice]):
     """(choice, plan, problem) per ticked device. A problem is anything that
     would stop that device being created, so the preview can show it."""
@@ -75,8 +70,8 @@ def _planned(session: Session, parsed: EdeFile, choices: List[EdeDeviceChoice]):
             problem = f"device {choice.id} already exists"
         elif choice.id in ids:
             problem = f"device {choice.id} is also chosen for another device in this import"
-        elif _name_taken(session, choice.name):
-            problem = f"a device named {choice.name!r} already exists"
+        elif (clash := object_config.find_device_name_clash(session, choice.name)) is not None:
+            problem = clash
         elif choice.name in names:
             problem = f"the name {choice.name!r} is also chosen for another device in this import"
         elif problem is None:
@@ -180,8 +175,9 @@ def create_ede(
     ids = []
     try:
         for choice, plan, _ in planned:
-            if _name_taken(session, choice.name):
-                raise HTTPException(status_code=409, detail=f"a device named {choice.name!r} already exists")
+            clash = object_config.find_device_name_clash(session, choice.name)
+            if clash is not None:
+                raise HTTPException(status_code=409, detail=clash)
             device = build_new_device(
                 session,
                 DeviceCreate.model_validate(

@@ -11,10 +11,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from bacpack import object_config  # noqa: E402
 from bacpack.db import init_db, make_engine, make_session_factory  # noqa: E402
 from bacpack.models import BacnetObject, Device  # noqa: E402
 
 DEMO_DEVICE_ID = 599001
+DEMO_DEVICE_NAME = "Demo Device"
 
 
 def main() -> None:
@@ -27,10 +29,14 @@ def main() -> None:
         if existing is not None:
             print(f"Device {existing.id} ({existing.name!r}) already exists, skipping.")
             return
+        clash = object_config.find_device_name_clash(session, DEMO_DEVICE_NAME)
+        if clash is not None:
+            print(f"{clash}, skipping.")
+            return
 
         device = Device(
             id=DEMO_DEVICE_ID,
-            name="Demo Device",
+            name=DEMO_DEVICE_NAME,
             description="BACpack Phase 1 demo device",
         )
         session.add(device)

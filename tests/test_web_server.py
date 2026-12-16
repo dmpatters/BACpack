@@ -33,6 +33,12 @@ def test_check_listen_address_refuses(address):
     assert web_server.check_listen_address(address, LOCAL_ADDRESSES)
 
 
+def test_check_listen_address_names_this_computer():
+    assert web_server.check_listen_address("10.0.0.6", LOCAL_ADDRESSES) == (
+        "This computer does not have the address 10.0.0.6."
+    )
+
+
 def test_local_ipv4_addresses_include_loopback_and_no_ipv6():
     addresses = web_server.local_ipv4_addresses()
     assert "127.0.0.1" in addresses

@@ -101,6 +101,7 @@ def test_prepare_waits_for_a_missing_address_then_refuses_with_a_retryable_code(
         serve.prepare(str(db_path), 8000, sleep=clock.sleep, monotonic=clock.monotonic)
     message = str(raised.value)
     assert "10.99.99.99" in message and "bacpack-admin web --address 0.0.0.0" in message
+    assert "this computer does not have that address" in message
     assert raised.value.exit_code == lifecycle.ADDRESS_MISSING_EXIT_CODE
     assert lifecycle.ADDRESS_MISSING_EXIT_CODE != lifecycle.WEB_CONFIG_BROKEN_EXIT_CODE
     assert clock.now >= serve.ADDRESS_WAIT_SECONDS and set(clock.sleeps) == {serve.ADDRESS_POLL_SECONDS}

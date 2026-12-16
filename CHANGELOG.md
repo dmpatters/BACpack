@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3
+
+- Logs: while log or traffic rows keep failing to save with the same error, the error is reported once. Before, a flush landing between two failed batches reported it again, adding repeat lines to the console and `history-writer-errors.log`.
+- Tests: two history writer tests no longer fail when the writer takes a row before the flush that follows it.
+- Messages: a listen or bind address that isn't on the computer is reported as "this computer", as elsewhere in the UI, not "this machine".
+- PICS: Time_Delay_Normal's note now reads "absent until set" on its own, instead of sitting after "writable" as if it were a write condition.
+- Tests: the test extras stay below pytest-xdist 3.9, whose node ids lack the test group the UDP test check reads, so every UDP test failed at setup.
+- Tests: the client-request test waits for the answer instead of a fixed delay, and the DeviceCommunicationControl enable test checks that the notification reaches the network, not only that it was numbered.
+
 ## 1.0.2
 
 - BBMD: changing the server's default bind address now reaches a running BBMD device that has no bind address of its own, or that links one, so the device shows that it needs a restart to pick up the new address in its broadcast distribution table. Before, it showed nothing until something else on the device changed.

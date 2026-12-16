@@ -6,7 +6,7 @@ Protocol Implementation Conformance Statement, laid out per ASHRAE 135 Annex A (
 
 - Vendor: BACpack open-source project. The vendor identifier and vendor name are set per device.
 - Product name: BACpack
-- Product version: 1.0.2
+- Product version: 1.0.3
 - Description: an open-source BACnet/IP server, a device simulator and gateway for testing BAS/BMS clients and integrations.
 - No redundancy or high availability.
 
@@ -115,7 +115,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### analog-output
 
@@ -148,7 +148,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### analog-value
 
@@ -181,7 +181,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### binary-input
 
@@ -208,7 +208,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### binary-output
 
@@ -261,7 +261,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### multi-state-input
 
@@ -288,7 +288,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### multi-state-output
 
@@ -341,7 +341,7 @@ Can be created: no. Can be deleted: no.
 | notify-type | yes | present only when intrinsic reporting is configured |
 | event-time-stamps | no | present only when intrinsic reporting is configured |
 | event-detection-enable | yes | present only when intrinsic reporting is configured |
-| time-delay-normal | yes | present only when intrinsic reporting is configured; writable (present only once set, otherwise Time_Delay applies to both transitions; a write sets it) |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### schedule
 

@@ -231,6 +231,27 @@ def test_another_error_drops_the_batch_and_reports_once_on_stderr(writer, sessio
     assert _messages(session_factory) == ["written"]
 
 
+def test_a_flush_between_failed_batches_does_not_repeat_the_report(writer, monkeypatch, capsys):
+    # The writer takes the row before flush() queues its marker, so the
+    # marker goes in a batch of its own: that is no successful write.
+    real = writer._write_batch
+    taken = threading.Event()
+
+    def boom(batch):
+        if any(isinstance(r, (LogRow, TrafficRow)) for r in batch):
+            taken.set()
+            raise ValueError("boom")
+        real(batch)
+
+    monkeypatch.setattr(writer, "_write_batch", boom)
+    writer.put(_log("lost 1"))
+    assert taken.wait(3)
+    assert writer.flush()
+    writer.put(_log("lost 2"))
+    assert writer.flush()
+    assert capsys.readouterr().err.count("boom") == 1
+
+
 
 def _report_file(session_factory):
     from bacpack import secrets_store

@@ -112,7 +112,7 @@ def prepare(
                     )
                 if monotonic() >= deadline:
                     raise _refuse(
-                        f"The web server is set to listen on {address}, but this machine does not have that address. "
+                        f"The web server is set to listen on {address}, but this computer does not have that address. "
                         "It will keep trying. To listen on every address instead run: bacpack-admin web --address 0.0.0.0",
                         AddressMissing,
                     )

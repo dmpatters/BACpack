@@ -175,7 +175,7 @@ def _bind_error_message(exc: OSError, host: str, port: int) -> str:
     if exc.errno == errno.EADDRINUSE:
         return _PORT_IN_USE.format(host=host, port=port)
     if exc.errno == errno.EADDRNOTAVAIL:
-        return f"Address {host} is not assigned to any network interface on this machine"
+        return f"Address {host} is not assigned to any network interface on this computer"
     return f"Cannot bind UDP port {host}:{port}: {exc.strerror or exc}"
 
 

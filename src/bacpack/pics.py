@@ -98,7 +98,11 @@ def writable_attrs(obj) -> frozenset[str]:
     """
     writable = set(obj._WRITABLE_ATTRS)
     mro = type(obj).__mro__
-    if AlarmConfigWritable in mro and mro.index(AlarmConfigWritable) < mro.index(WritePropertyAllowlisted):
+    if (
+        AlarmConfigWritable in mro
+        and WritePropertyAllowlisted in mro
+        and mro.index(AlarmConfigWritable) < mro.index(WritePropertyAllowlisted)
+    ):
         writable |= set(obj._ALARM_CONFIG_COLUMNS)
     return frozenset(writable)
 
@@ -168,11 +172,12 @@ WRITE_CONDITIONS: dict[tuple[str, str], str] = {
     },
     ("calendar", "dateList"): _BACNET_WRITABLE,
     ("file", "fileSize"): "only to 0, and only while a restore is in progress (a client zeroes the file first)",
-    **{
-        (t, "timeDelayNormal"): "(present only once set, otherwise Time_Delay applies to both transitions;"
-        " a write sets it)"
-        for t in ALARMABLE_TYPES
-    },
+}
+
+# How a writable property behaves apart from whether a write works.
+PRESENCE_NOTES: dict[tuple[str, str], str] = {
+    (t, "timeDelayNormal"): "absent until set (otherwise Time_Delay applies to both transitions; a write sets it)"
+    for t in ALARMABLE_TYPES
 }
 
 # What turns on a property that only some variants of a type carry.
@@ -218,6 +223,8 @@ def _property_table(object_type: str, variants: dict[str, Sample]) -> list[Prope
         if len(labels) < len(variants):
             notes.append("present only when " + " or ".join(_feature(object_type, label) for label in labels))
         is_writable = camel in writable
+        if (presence_note := PRESENCE_NOTES.get((object_type, camel))) and is_writable:
+            notes.append(presence_note)
         write_note = _write_note(object_type, camel, is_writable)
         if write_note:
             notes.append(write_note)

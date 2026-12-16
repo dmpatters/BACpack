@@ -958,6 +958,8 @@ async def test_disable_initiation_suppresses_unconfirmed_alarm_notification_deli
 
 @pytest.mark.asyncio
 async def test_enable_does_not_suppress_alarm_notification_delivery():
+    import asyncio as _asyncio
+
     from bacpypes3.apdu import ConfirmedEventNotificationRequest
     from bacpypes3.pdu import LocalBroadcast
 
@@ -986,8 +988,20 @@ async def test_enable_does_not_suppress_alarm_notification_delivery():
     # real implementation instead of being short-circuited, rather than
     # failing on an unrelated missing field.
     fake_notification.pduDestination = LocalBroadcast()
+    reached_transport = []
+
+    async def record(apdu):
+        reached_transport.append(apdu)
+
+    app.elementService.sap_indication = record
     future = app.request(fake_notification)
     assert fake_notification.apduInvokeID is not None
+    for _ in range(10):
+        await _asyncio.sleep(0)
+        if reached_transport:
+            break
+    assert reached_transport == [fake_notification]
+    future.cancel()
 
 
 @pytest.mark.asyncio

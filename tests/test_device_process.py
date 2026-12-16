@@ -548,10 +548,19 @@ async def test_serve_device_answers_client_requests(session_factory, monkeypatch
         session.commit()
         request_id = row.id
 
-    await asyncio.sleep(0.1)
+    def answer():
+        with session_factory() as session:
+            row = session.get(ClientRequest, request_id)
+            return row.status, row.result
+
+    # The poller answers on its own tick, which a loaded machine delays past
+    # any fixed sleep.
+    for _ in range(500):
+        if answer()[0] == "done":
+            break
+        await asyncio.sleep(0.01)
+    assert answer() == ("done", {"kind": "who-is"})
     with session_factory() as session:
-        row = session.get(ClientRequest, request_id)
-        assert (row.status, row.result) == ("done", {"kind": "who-is"})
         session.get(Device, 1).runtime.process_status = "stopping"
         session.commit()
     await asyncio.wait_for(task, timeout=2.0)
@@ -712,7 +721,7 @@ async def test_serve_device_reports_a_bind_address_this_machine_does_not_have(
         device = session.get(Device, 1)
         assert device.runtime.process_status == "crashed"
         assert device.runtime.process_error == (
-            "Address 192.0.2.1 is not assigned to any network interface on this machine"
+            "Address 192.0.2.1 is not assigned to any network interface on this computer"
         )
 
 

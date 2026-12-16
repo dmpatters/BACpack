@@ -229,7 +229,10 @@ class HistoryWriter:
                 summary = self._drop_summary()
                 if summary is not None:
                     batch.append(summary)
-            self._write_with_retry(batch)
+            # A batch of markers alone writes nothing: counted as a success, it
+            # would clear the last error and the same failure would be reported again.
+            if any(not isinstance(entry, _Marker) for entry in batch):
+                self._write_with_retry(batch)
             for entry in batch:
                 if isinstance(entry, _Marker):
                     entry.done.set()

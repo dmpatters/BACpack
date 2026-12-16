@@ -41,7 +41,7 @@ def check_listen_address(address: str, local: Sequence[str] | None = None) -> st
         return None
     here = local_ipv4_addresses() if local is None else local
     if address not in here:
-        return f"This machine does not have the address {address}."
+        return f"This computer does not have the address {address}."
     return None
 
 

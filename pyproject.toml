@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bacpack"
-version = "1.0.2"
+version = "1.0.3"
 description = "Open-source BACnet server: device simulator + gateway with a browser UI"
 readme = "README.md"
 license = "MIT"
@@ -49,7 +49,9 @@ dev = [
     # which 9.2 no longer reads, so the bacnet-udp group is lost (tests/conftest.py).
     "pytest>=8.0,<9.2",
     "pytest-asyncio>=0.23",
-    "pytest-xdist>=3.5",
+    # Below 3.9: 3.9.0 no longer puts the group in the node id, which the
+    # bacnet-udp grouping check in tests/conftest.py reads.
+    "pytest-xdist>=3.5,<3.9",
     # Exact: another release reports differently and breaks the baseline.
     "basedpyright==1.40.2",
     # Exact: a new release adds findings to rule sets already selected.

@@ -373,3 +373,29 @@ def test_pics_wording():
     assert "writable only to 0, and only while a restore is in progress" in render_object_types()
     assert "forward writes to the remote BACnet device" in render_annex_a_other()
     assert "AddListElement and RemoveListElement apply only to a Notification Class's Recipient_List" in render_services()
+
+
+def test_writable_attrs_without_an_allowlist_class_does_not_raise():
+    from bacpack.objects.alarm_config import AlarmConfigWritable
+    from bacpack.pics import writable_attrs
+
+    class Bare(AlarmConfigWritable):
+        _WRITABLE_ATTRS = frozenset({"x"})
+        _ALARM_CONFIG_COLUMNS = {"timeDelay": "alarm_time_delay"}
+
+    writable_attrs(Bare())
+
+
+def test_the_time_delay_normal_presence_note_is_not_a_write_condition():
+    condition = _rows("analog-value")["time-delay-normal"].condition
+    assert "absent until set" in condition
+    assert "writable (present" not in condition
+    assert "; writable" not in condition
+
+
+def test_every_presence_note_names_a_writable_property():
+    from bacpack.pics import PRESENCE_NOTES
+
+    assert PRESENCE_NOTES
+    for object_type, attr in PRESENCE_NOTES:
+        assert attr in _union_writable(object_type), f"stale presence note: {object_type} {attr}"

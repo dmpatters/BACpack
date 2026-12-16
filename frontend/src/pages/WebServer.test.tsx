@@ -81,15 +81,15 @@ describe("Web server page", () => {
   });
 
   it("saving the listen address calls setListenAddress and shows the server's refusal under the field", async () => {
-    vi.mocked(webServerApi.setListenAddress).mockRejectedValue(new Error("This machine does not have the address 192.0.2.9."));
+    vi.mocked(webServerApi.setListenAddress).mockRejectedValue(new Error("This computer does not have the address 192.0.2.9."));
     const user = renderPage();
     const field = await screen.findByLabelText("Address");
     await user.clear(field);
     await user.type(field, "192.0.2.9");
     await user.click(screen.getByRole("button", { name: "Save address" }));
     expect(webServerApi.setListenAddress).toHaveBeenCalledWith("192.0.2.9");
-    expect(await screen.findByText("This machine does not have the address 192.0.2.9.", { selector: "[role=alert]" })).toBeInTheDocument();
-    expect(field).toHaveAccessibleDescription("This machine does not have the address 192.0.2.9.");
+    expect(await screen.findByText("This computer does not have the address 192.0.2.9.", { selector: "[role=alert]" })).toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription("This computer does not have the address 192.0.2.9.");
   });
 
   it("shows the saved value in the field after a save, trimmed", async () => {

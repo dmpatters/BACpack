@@ -7,7 +7,6 @@ import { authApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import { AUTH_STATE_KEY } from "../utils/useAuthState";
 
-import { inSettingsColumn } from "../testing/columns";
 import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({
@@ -29,10 +28,10 @@ describe("Setup", () => {
     vi.mocked(authApi.setup).mockResolvedValue({ mode: "login" });
   });
 
-  it("holds the title, the choice and the form in one centred column", () => {
+  it("holds the title, the choice and the form in one narrow centred column", () => {
     renderSetup();
-    expect(inSettingsColumn(screen.getByRole("heading", { name: "Set up BACpack" }))).toBe(true);
-    expect(inSettingsColumn(screen.getByLabelText("Username"))).toBe(true);
+    expect(screen.getByRole("heading", { name: "Set up BACpack" }).closest(".bp-narrow")).not.toBeNull();
+    expect(screen.getByLabelText("Username").closest(".bp-narrow")).not.toBeNull();
   });
 
   it("names every control", () => {

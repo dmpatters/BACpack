@@ -571,6 +571,14 @@ TRIGGERS: dict = {
         "OR NEW.pending_feed_value IS NOT OLD.pending_feed_value)) "
         f"BEGIN {_bump(_object_device('NEW'), config=False)} END"
     ),
+    # A fault sequence started, stopped or started again; its status writes
+    # (a different column) wake nobody.
+    "bacpack_object_runtime_fault_sequence_run": (
+        "AFTER UPDATE OF fault_sequence_run, fault_sequence_start_token ON main.object_runtime WHEN "
+        "NEW.fault_sequence_run IS NOT OLD.fault_sequence_run "
+        "OR NEW.fault_sequence_start_token IS NOT OLD.fault_sequence_start_token "
+        f"BEGIN {_bump(_object_device('NEW'))} END"
+    ),
 }
 
 

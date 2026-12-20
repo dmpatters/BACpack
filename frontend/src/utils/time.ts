@@ -4,12 +4,18 @@
 // the devices' own clocks and the box's logs are what they get compared to.
 // "YYYY-MM-DD HH:MM:SS" in UTC, or null for text that isn't a time.
 function utcDisplay(iso: string): string | null {
+  const ms = parseUtc(iso);
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+}
+
+// Milliseconds since the epoch of a server timestamp; NaN for text that isn't
+// one. A timestamp with no zone is UTC.
+export function parseUtc(iso: string): number {
   const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(iso);
   // Date only promises to parse milliseconds, not Python's microseconds.
   const trimmed = iso.replace(/(\.\d{3})\d+/, "$1");
-  const date = new Date(hasZone ? trimmed : `${trimmed}Z`);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toISOString().slice(0, 19).replace("T", " ");
+  return new Date(hasZone ? trimmed : `${trimmed}Z`).getTime();
 }
 
 export function formatUtcBare(iso: string): string {

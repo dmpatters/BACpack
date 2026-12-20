@@ -1901,6 +1901,41 @@ def test_parse_config_refuses_a_trended_notification_class():
         parse_config({"devices": [{"id": 1, "name": "D", "objects": [nc]}]})
 
 
+def test_parse_config_carries_and_canonicalizes_a_fault_sequence():
+    sequence = {"steps": [{"state": "High-Alarm", "seconds": 30}], "loop": True}
+    (device,) = parse_config(
+        _sim_doc(
+            {"object_type": "analog-value", "instance_number": 1, "name": "AV-1"},
+            {"object_type": "analog-value", "instance_number": 2, "name": "AV-2", "fault_sequence": sequence},
+        )
+    )
+    assert device["objects"][0]["fault_sequence"] is None
+    assert device["objects"][1]["fault_sequence"] == {"steps": [{"state": "high-alarm", "seconds": 30}], "loop": True}
+
+
+def test_parse_config_refuses_a_malformed_fault_sequence():
+    with pytest.raises(ConfigImportError, match="seconds must be a whole number"):
+        parse_config(
+            _sim_doc(
+                {
+                    "object_type": "analog-value", "instance_number": 1, "name": "AV-1",
+                    "fault_sequence": {"steps": [{"state": "normal", "seconds": 0}]},
+                }
+            )
+        )
+
+
+def test_export_config_carries_the_fault_sequence():
+    sequence = {"loop": False, "start_offset_s": 0, "target": "local", "steps": [{"state": "normal", "seconds": 5}]}
+    device = Device(id=1, name="D")
+    device.objects = [
+        BacnetObject(object_type="analog-value", instance_number=1, name="AV-1", fault_sequence=sequence)
+    ]
+    doc = export_config([device])
+    assert doc["devices"][0]["objects"][0]["fault_sequence"] == sequence
+
+
+
 # --- Device names are unique among devices (new or changed names only) -----
 
 

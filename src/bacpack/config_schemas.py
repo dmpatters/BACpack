@@ -269,6 +269,9 @@ class ObjectCreate(Body):
     notification_recipient_list: Optional[List[NotificationRecipientEntry]] = None
     # Value simulator: checked in the route, since it depends on the object type.
     simulation: Optional[Dict[str, Any]] = None
+    # Shape checked by object_config.check_object; whether it fits the point
+    # is checked where it is set.
+    fault_sequence: Optional[Dict[str, Any]] = None
 
     _validate_name = field_validator("name")(_reject_blank)
 
@@ -327,6 +330,7 @@ class ObjectUpdate(Body):
     notification_ack_required: Optional[List[bool]] = None
     notification_recipient_list: Optional[List[NotificationRecipientEntry]] = None
     simulation: Optional[Dict[str, Any]] = None
+    fault_sequence: Optional[Dict[str, Any]] = None
 
     _validate_name = field_validator("name")(_reject_blank)
     _validate_not_null = field_validator(
@@ -537,6 +541,14 @@ class NetworkSettingsUpdate(Body):
     bind_address: Optional[str] = None
     trend_retention_days: Optional[int] = Field(None, ge=1, le=RETENTION_DAYS_MAX)
     trend_soft_limit_mb: Optional[int] = Field(None, ge=0, le=1024)
+    update_check_enabled: Optional[bool] = Field(None, strict=True)
+
+    @field_validator("update_check_enabled")
+    @classmethod
+    def _switch_is_not_null(cls, value):
+        if value is None:
+            raise ValueError("must be true or false")
+        return value
 
     @model_validator(mode="before")
     @classmethod

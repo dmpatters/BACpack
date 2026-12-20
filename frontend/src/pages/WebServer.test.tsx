@@ -7,7 +7,7 @@ import WebServer from "./WebServer";
 import { engineApi, versionApi, webServerApi } from "../api/endpoints";
 import type { WebServerSettings } from "../api/types";
 import { LeaveGuard, UnsavedChangesProvider } from "../components/UnsavedChanges";
-import { inSettingsColumn } from "../testing/columns";
+import { inAside, inMain } from "../testing/layout";
 
 vi.mock("../api/endpoints", () => ({
   WEB_CERTIFICATE_URL: "/api/settings/web/certificate.pem",
@@ -59,15 +59,32 @@ describe("Web server page", () => {
     vi.mocked(versionApi.get).mockResolvedValue({ version: "0.43.0", service: true, listen_address: "0.0.0.0" });
   });
 
-  it("says Listen address once, and puts the address and certificate panels in the settings column", async () => {
+  it("says Listen address once, and puts the address and certificate panels in main", async () => {
     renderPage();
     await screen.findByLabelText("Address");
     expect(screen.queryAllByText("Listen address")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Web Server" })).toBeInTheDocument();
     for (const name of ["Listen address", "Certificate", "Use your own certificate"]) {
-      expect(inSettingsColumn(screen.getByRole("group", { name }))).toBe(true);
+      expect(inMain(screen.getByRole("group", { name }))).toBe(true);
     }
-    expect(inSettingsColumn(screen.getByRole("heading", { name: "Web Server" }))).toBe(false);
+    expect(screen.getByRole("heading", { name: "Web Server" }).closest(".bp-with-aside")).toBeNull();
+  });
+
+  it("says in a right-hand card where it is serving and the certificate's subject and expiry", async () => {
+    renderPage();
+    await screen.findByLabelText("Address");
+    const card = screen.getByRole("region", { name: "Now serving" });
+    expect(inAside(card)).toBe(true);
+    expect(card).toHaveTextContent("0.0.0.0:8000");
+    expect(card).toHaveTextContent("CN=bacbox");
+    expect(card).toHaveTextContent(/valid until 2036-11-04/);
+  });
+
+  it("has no card when the server isn't serving", async () => {
+    vi.mocked(webServerApi.get).mockResolvedValue(settings({ running: null }));
+    renderPage();
+    await screen.findByLabelText("Address");
+    expect(screen.queryByRole("region", { name: "Now serving" })).toBeNull();
   });
 
   it("shows the listen address, the fingerprint and the dates with their zone", async () => {

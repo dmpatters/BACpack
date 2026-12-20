@@ -1016,3 +1016,37 @@ async def test_a_carried_fault_beside_a_carried_fault_state_stays_quiet(session_
     assert errors == []
     assert ai.eventState.attr == "fault"
     assert sent == []
+
+
+def _binary_output(**overrides):
+    fields = dict(
+        object_type="binary-output",
+        instance_number=1,
+        name="BO-1",
+        alarming_enabled=True,
+        notification_class_instance=1,
+    )
+    fields.update(overrides)
+    return BacnetObject(**fields)
+
+
+@pytest.mark.asyncio
+async def test_alarm_config_write_to_an_output_is_saved(session_factory):
+    app = await _build(session_factory, _binary_output())
+    bo = app.get_object_name("BO-1")
+
+    await bo.write_property("timeDelay", _typed(bo, "timeDelay", 30))
+    await bo.write_property("eventEnable", _typed(bo, "eventEnable", [True, False, True]))
+
+    assert _column(session_factory, "BO-1", "alarm_time_delay") == 30
+    assert _column(session_factory, "BO-1", "alarm_event_enable") == [True, False, True]
+
+
+@pytest.mark.asyncio
+async def test_an_output_refuses_an_alarm_value_write(session_factory):
+    app = await _build(session_factory, _binary_output())
+    bo = app.get_object_name("BO-1")
+
+    with pytest.raises(PropertyError) as exc:
+        await bo.write_property("alarmValue", "active")
+    assert exc.value.errorCode == "writeAccessDenied"

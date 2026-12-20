@@ -4,12 +4,13 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeviceObjectsTab from "./DeviceObjectsTab";
-import { objectsApi, unitsApi } from "../api/endpoints";
+import { faultSequenceApi, objectsApi, unitsApi } from "../api/endpoints";
 import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({
   objectsApi: { list: vi.fn(), remove: vi.fn(), batchUpdate: vi.fn(), batchDelete: vi.fn(), create: vi.fn() },
   unitsApi: { list: vi.fn().mockResolvedValue({ units: [] }) },
+  faultSequenceApi: { start: vi.fn(), stop: vi.fn() },
 }));
 
 const base = {
@@ -519,6 +520,91 @@ describe("Objects tab side panels", () => {
     await user.click(screen.getByLabelText("Select AV-B"));
     await user.click(screen.getByRole("button", { name: "Simulate selected" }));
     expect(screen.getByRole("dialog", { name: "Simulate 2 objects" })).toBeVisible();
+  });
+
+  it("opens Fault Injection on selected for two ticked objects", async () => {
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-A"));
+    await user.click(screen.getByLabelText("Select AV-B"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    expect(screen.getByRole("dialog", { name: "Fault Injection on 2 objects" })).toBeVisible();
+  });
+
+  it("applies one sequence with the stagger, then starts every object", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValue([a, b] as never);
+    vi.mocked(objectsApi.batchUpdate).mockResolvedValue([a, b] as never);
+    vi.mocked(faultSequenceApi.start).mockResolvedValue(a as never);
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-A"));
+    await user.click(screen.getByLabelText("Select AV-B"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    await user.type(screen.getByLabelText("Stagger (s)"), "5");
+    await user.click(screen.getByRole("button", { name: "Apply and start" }));
+    await vi.waitFor(() => expect(faultSequenceApi.start).toHaveBeenCalledTimes(2));
+    expect(objectsApi.batchUpdate).toHaveBeenCalledWith(
+      1,
+      [10, 11],
+      { fault_sequence: { loop: false, start_offset_s: 0, target: "local", steps: [{ state: "normal", seconds: 60 }] } },
+      { staggerSeconds: 5, staggerMode: "even" }
+    );
+    expect(faultSequenceApi.start).toHaveBeenNthCalledWith(1, 1, 10);
+    expect(faultSequenceApi.start).toHaveBeenNthCalledWith(2, 1, 11);
+    expect(await screen.findByText("started a fault sequence on 2 objects")).toBeInTheDocument();
+  });
+
+  it("names the objects whose start failed", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValue([a, b] as never);
+    vi.mocked(objectsApi.batchUpdate).mockResolvedValue([a, b] as never);
+    vi.mocked(faultSequenceApi.start)
+      .mockResolvedValueOnce(a as never)
+      .mockRejectedValueOnce(new Error("no sequence saved"));
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-A"));
+    await user.click(screen.getByLabelText("Select AV-B"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    await user.click(screen.getByRole("button", { name: "Apply and start" }));
+    expect(await screen.findByText(/couldn't start it on: AV-B \(no sequence saved\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/AV-A \(/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Select AV-A")).not.toBeChecked();
+    expect(screen.getByLabelText("Select AV-B")).toBeChecked();
+  });
+
+  it("Escape closes the fault injection panel only", async () => {
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-A"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    expect(screen.getByRole("dialog", { name: "Fault Injection on 1 object" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Fault Injection on 1 object" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Select AV-A")).toBeChecked();
+  });
+
+  it("warns on a delete that drops an owed cleanup", async () => {
+    const owing = { ...a, fault_sequence_status: { cleanup_pending: true } };
+    vi.mocked(objectsApi.list).mockResolvedValue([owing, b] as never);
+    const user = renderTab();
+    const rowA = (await screen.findByText("AV-A")).closest("tr")!;
+    await user.click(within(rowA).getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog", { name: "Delete AV-A?" })).toHaveTextContent(
+      "Deleting drops it, and the controller stays held at the sequence's value."
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const rowB = screen.getByText("AV-B").closest("tr")!;
+    await user.click(within(rowB).getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog", { name: "Delete AV-B?" })).not.toHaveTextContent("controller stays held");
+  });
+
+  it("warns on a bulk delete when a selected object owes a cleanup", async () => {
+    const owing = { ...a, fault_sequence_status: { cleanup_pending: true } };
+    vi.mocked(objectsApi.list).mockResolvedValue([owing, b] as never);
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-B"));
+    await user.click(screen.getByRole("button", { name: "Delete selected" }));
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent("controller stays held");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByLabelText("Select AV-A"));
+    await user.click(screen.getByRole("button", { name: "Delete selected" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("the controller stays held at the sequence's value");
   });
 
   it("shows Add object above the list when there are no objects yet", async () => {

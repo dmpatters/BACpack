@@ -8,7 +8,9 @@ import Callout from "../components/Callout";
 import { TableFrame } from "../components/DataTable";
 import { TOOLBAR_MIN_ROWS } from "../components/TableToolbar";
 import UsageMeter from "../components/UsageMeter";
-import { Field, Fieldset, Form, FormActions, FormGrid, SettingsColumn } from "../components/Form";
+import { Field, Fieldset, Form, FormActions, FormGrid } from "../components/Form";
+import Card from "../components/Card";
+import WithAside from "../components/WithAside";
 import { ActionStatus, Loading } from "../components/AsyncState";
 import { differs, useDraft, useUnsavedChanges } from "../components/UnsavedChanges";
 import { usePageTitle } from "../utils/usePageTitle";
@@ -94,15 +96,6 @@ export default function TrendStorage() {
       </Callout>
 
       {storage.pruning && <Callout tone="info">Pruning database</Callout>}
-      <UsageMeter
-        label="Trend data"
-        valueText={`${mb(storage.total_bytes_estimate)} of ${limitMb} MB`}
-        percent={usedPct}
-      />
-      <p className="bp-muted">
-        {mb(storage.total_bytes_estimate)} of {limitMb} MB · {storage.total_samples}{" "}
-        {storage.total_samples === 1 ? "sample" : "samples"}
-      </p>
       {byLargest.length === 0 ? (
         <p className="bp-muted">No trend data yet.</p>
       ) : (
@@ -144,7 +137,21 @@ export default function TrendStorage() {
         </TableFrame>
       )}
 
-      <SettingsColumn>
+      <WithAside
+        aside={
+          <Card title="Storage">
+            <UsageMeter
+              label="Trend data"
+              valueText={`${mb(storage.total_bytes_estimate)} of ${limitMb} MB`}
+              percent={usedPct}
+            />
+            <p className="bp-muted">
+              {mb(storage.total_bytes_estimate)} of {limitMb} MB · {storage.total_samples}{" "}
+              {storage.total_samples === 1 ? "sample" : "samples"}
+            </p>
+          </Card>
+        }
+      >
       <Form
         onSubmit={(e) => {
           e.preventDefault();
@@ -184,7 +191,7 @@ export default function TrendStorage() {
         <ActionStatus action={save} failed="Couldn't save" done="Saved." hideDone={dirty} />
         </Fieldset>
       </Form>
-      </SettingsColumn>
+      </WithAside>
     </>
   );
 }

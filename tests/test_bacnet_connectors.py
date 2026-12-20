@@ -2088,3 +2088,294 @@ async def test_a_proxy_write_saves_its_status_off_the_loop(session_factory):
     assert_waited_off_the_loop(run)
     forward = _status(session_factory, ids["connector"])["last_forward"][str(ids["mapping"])]
     assert (forward["value"], forward["error"]) == (70.0, None)
+
+
+# --- proxies under a fault sequence --------------------------------------------
+
+
+def _row_id(session_factory):
+    with session_factory() as session:
+        return session.query(BacnetObject).filter_by(object_type="analog-value", instance_number=1).one().id
+
+
+def _remote_says(client, value):
+    client.values = {REMOTE_AV: Real(value), REMOTE_AV_ARRAY: _remote_array(p8=value)}
+
+
+def _poll_due(runner):
+    runner._due.clear()
+
+
+@pytest.mark.asyncio
+async def test_a_covered_proxy_ignores_a_poll_result(session_factory):
+    from bacpack import fault_cover
+
+    ids = _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    obj = _live(app)
+    fault_cover.cover(_row_id(session_factory))
+    obj.reliability = Reliability("no-sensor")
+
+    _remote_says(client, 77.0)
+    _poll_due(runner)
+    await _run(runner)
+
+    assert client.reads == 2
+    assert obj.presentValue == 68.0 and _slot(obj, 8) == 68.0
+    assert obj.reliability == Reliability("no-sensor")
+    assert _status(session_factory, ids["connector"])["read_errors"] == {str(ids["mapping"]): None}
+
+
+@pytest.mark.asyncio
+async def test_a_covered_proxy_gets_no_communication_failure_when_attached(session_factory):
+    from bacpack import fault_cover
+
+    _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 1.0)
+    client.read_gate = asyncio.Event()
+    fault_cover.cover(_row_id(session_factory))
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+
+    await runner.tick()
+
+    assert _live(app).reliability != Reliability("communication-failure")
+    client.read_gate.set()
+    await runner.idle()
+
+
+@pytest.mark.asyncio
+async def test_a_covered_proxy_keeps_its_reliability_when_the_remote_stops_answering(session_factory):
+    from bacpack import fault_cover
+
+    _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    obj = _live(app)
+    fault_cover.cover(_row_id(session_factory))
+    obj.reliability = Reliability("no-sensor")
+
+    client.fail = ClientError("no answer", kind="transport")
+    _poll_due(runner)
+    await _run(runner)
+
+    assert obj.reliability == Reliability("no-sensor")
+
+
+@pytest.mark.asyncio
+async def test_the_mirror_catches_up_at_stop(session_factory):
+    from bacpack import fault_cover
+
+    _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    obj = _live(app)
+    row_id = _row_id(session_factory)
+    fault_cover.cover(row_id)
+    _remote_says(client, 77.0)
+    _poll_due(runner)
+    await _run(runner)
+    assert obj.presentValue == 68.0
+
+    fault_cover.uncover(row_id)
+    runner.poll_soon("analog-value", 1)
+    await _run(runner)
+
+    assert client.reads == 3  # not after the 60 s interval
+    assert obj.presentValue == 77.0 and _slot(obj, 8) == 77.0
+
+
+@pytest.mark.asyncio
+async def test_a_controller_cover_still_mirrors_and_keeps_the_held_reliability(session_factory):
+    from bacpack import fault_cover
+
+    _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    obj = _live(app)
+    held = fault_cover.cover(_row_id(session_factory), "controller")
+    held.reliability_override = "open-loop"
+
+    _remote_says(client, 77.0)
+    _poll_due(runner)
+    await _run(runner)
+
+    assert obj.presentValue == 77.0
+    assert obj.reliability == Reliability("open-loop")
+    held.reliability_override = None
+    _poll_due(runner)
+    await _run(runner)
+    assert obj.reliability == Reliability("no-fault-detected")
+
+
+@pytest.mark.asyncio
+async def test_proxy_target_reports_commandable_after_a_read(session_factory):
+    ids = _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+
+    assert runner.proxy_target("analog-value", 1) is None
+    await _run(runner)
+    target = runner.proxy_target("analog-value", 1)
+    assert target is not None and target.mapping.id == ids["mapping"]
+    assert target.config.id == ids["connector"] and target.commandable is True
+
+    client.values = {REMOTE_AV: Real(68.0), REMOTE_AV_ARRAY: NO_ARRAY}
+    _poll_due(runner)
+    await _run(runner)
+    assert runner.proxy_target("analog-value", 1).commandable is False
+    assert runner.proxy_target("analog-value", 2) is None
+
+
+@pytest.mark.asyncio
+async def test_proxy_target_is_unknown_before_the_first_read(session_factory):
+    _setup_proxy(session_factory)
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 1.0)
+    client.read_gate = asyncio.Event()
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await runner.tick()
+    target = runner.proxy_target("analog-value", 1)
+    assert target is not None and target.commandable is None
+    client.read_gate.set()
+    await runner.idle()
+
+
+class _Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+_VALUE_STEPS = {
+    "steps": [
+        {"state": "value", "value": 5.0, "seconds": 10},
+        {"state": "fault", "reliability": "no-sensor", "seconds": 10},
+    ]
+}
+
+
+def _start_sequence(session_factory):
+    from bacpack import fault_sequence_state
+
+    with session_factory() as session:
+        fault_sequence_state.start(session.get(BacnetObject, _row_id(session_factory)))
+        session.commit()
+
+
+async def _local_sequence_on_a_proxy(session_factory):
+    from bacpack.fault_sequence_runner import FaultSequenceRunner
+
+    ids = _setup_proxy(session_factory)
+    with session_factory() as session:
+        session.get(BacnetObject, _row_id(session_factory)).fault_sequence = _VALUE_STEPS
+        session.commit()
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    connector = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    clock = _Clock()
+    faults = FaultSequenceRunner(session_factory, app, 1, clock=clock, connector_runner=connector)
+    await _run(connector)
+    _start_sequence(session_factory)
+    faults.mark_changed()
+    return ids, app, client, connector, faults, clock
+
+
+@pytest.mark.asyncio
+async def test_a_local_sequence_sends_nothing_to_the_controller(session_factory):
+    _, app, client, connector, faults, clock = await _local_sequence_on_a_proxy(session_factory)
+    obj = _live(app)
+    seen = []
+    for t in (1000.0, 1010.0, 1020.0):
+        clock.t = t
+        await faults.tick()
+        _poll_due(connector)
+        await _run(connector)
+        seen.append((_slot(obj, 10), str(obj.reliability)))
+    # Value step, fault step, then the end gives the point back to the mirror.
+    assert seen == [(5.0, "no-fault-detected"), (5.0, "no-sensor"), (None, "no-fault-detected")]
+    assert obj.presentValue == 68.0
+    assert client.writes == []
+
+
+@pytest.mark.asyncio
+async def test_a_proxy_added_under_a_running_local_sequence_pauses_at_once(session_factory):
+    from bacpack.fault_sequence_runner import FaultSequenceRunner
+
+    with session_factory() as session:
+        device = Device(id=1, name="D")
+        local = BacnetObject(
+            device=device, object_type="analog-value", instance_number=1, name="SP", fault_sequence=_VALUE_STEPS
+        )
+        connector_row = Connector(
+            name="Remote", type="bacnet", url="", device=device, remote_device_instance=2,
+            poll_interval_seconds=60, timeout_seconds=1, remote_address="10.0.0.2",
+        )
+        session.add_all([device, local, connector_row])
+        session.commit()
+    app = _app(session_factory)
+    client = FakeClient()
+    _remote_says(client, 68.0)
+    connector = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    faults = FaultSequenceRunner(session_factory, app, 1, clock=_Clock(), connector_runner=connector)
+    _start_sequence(session_factory)
+    faults.mark_changed()
+    await faults.tick()
+    obj = _live(app)
+    assert _slot(obj, 10) == 5.0
+
+    with session_factory() as session:
+        session.add(
+            ConnectorMapping(
+                connector_id=session.query(Connector).one().id, object_id=_row_id(session_factory),
+                remote_object_type="analog-value", remote_object_instance=5,
+                remote_property="present-value", direction="proxy",
+            )
+        )
+        session.commit()
+    connector.mark_changed()
+    await _run(connector)
+
+    assert obj.reliability != Reliability("communication-failure")
+    assert _slot(obj, 10) == 5.0 and obj.presentValue == 5.0 and _slot(obj, 8) is None
+
+
+@pytest.mark.asyncio
+async def test_removing_a_proxy_mapping_leaves_a_local_sequence_running(session_factory):
+    from bacpack import fault_cover
+
+    ids, app, client, connector, faults, clock = await _local_sequence_on_a_proxy(session_factory)
+    obj = _live(app)
+    await faults.tick()
+    assert _slot(obj, 10) == 5.0
+
+    with session_factory() as session:
+        session.delete(session.get(ConnectorMapping, ids["mapping"]))
+        session.commit()
+    connector.mark_changed()
+    await _run(connector)
+    await faults.tick()
+
+    assert fault_cover.get(_row_id(session_factory)) is not None
+    assert _slot(obj, 10) == 5.0 and _slot(obj, 8) == 68.0  # the mirror was left as it was
+    assert getattr(obj, "_proxy_forward", None) is None

@@ -26,6 +26,7 @@ import { Loading } from "../components/AsyncState";
 import { LEAVE_UNSAVED } from "../components/UnsavedChanges";
 import { parseId } from "../utils/ids";
 import { usePageTitleWhen } from "../utils/usePageTitle";
+import { cleanupsDroppedText, countOwingCleanup } from "../utils/faultSequence";
 
 const DEVICE_TABS: TabDef[] = [
   { slug: "objects", label: "Objects" },
@@ -112,6 +113,13 @@ export default function DeviceDetail() {
     queryFn: engineApi.status,
     refetchInterval: 5000,
   });
+  // Fetched fresh when the delete dialog opens, for the owed cleanups a delete drops.
+  const { data: objects, isFetching: objectsFetching } = useQuery({
+    queryKey: ["objects", deviceId],
+    queryFn: () => objectsApi.list(deviceId!),
+    enabled: deviceId !== null && confirmingDelete,
+  });
+  const owedCleanups = objects && !objectsFetching ? cleanupsDroppedText(countOwingCleanup(objects), "Deleting") : "";
   const status = statuses.find((s) => s.device_id === deviceId)?.process_status;
   const isLive = status === "running";
   // What one device's action reported doesn't belong on the next device's page.
@@ -197,7 +205,7 @@ export default function DeviceDetail() {
           {deviceFetching
             ? "all its objects"
             : `its ${device.object_count} ${device.object_count === 1 ? "object" : "objects"}`}{" "}
-          and their trend history.
+          and their trend history.{owedCleanups && ` ${owedCleanups}`}
         </ConfirmDialog>
       )}
 

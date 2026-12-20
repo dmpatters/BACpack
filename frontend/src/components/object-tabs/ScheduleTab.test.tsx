@@ -9,6 +9,8 @@ import { columnOf } from "../../testing/columns";
 import { expectNamedControls } from "../../testing/controls";
 import { clientToolApi, fetchAllObjectsWithDevice, objectsApi } from "../../api/endpoints";
 import type { BacnetObjectDTO, ObjectWithDevice } from "../../api/types";
+import { OnObjectPage } from "../../testing/objectPage";
+import { inAside, inMain } from "../../testing/layout";
 
 vi.mock("../../api/endpoints", () => ({
   objectsApi: { update: vi.fn().mockResolvedValue({}), get: vi.fn() },
@@ -623,5 +625,26 @@ describe("ScheduleTab on a wide screen", () => {
     for (const name of ["Value", "BACnet access", "Effective period"]) {
       expect(legend(name).closest(".bp-schedule-top")).not.toBeNull();
     }
+  });
+});
+
+describe("ScheduleTab layout", () => {
+  it("puts the form in main and 'This object' in the right column, after it", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const obj = makeObj();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="schedule">
+          <ScheduleTab deviceId={obj.device_id} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+    const card = screen.getByRole("region", { name: "This object" });
+    expect(inMain(screen.getByRole("button", { name: /save/i }))).toBe(true);
+    expect(inAside(card)).toBe(true);
+    const grid = container.querySelector(".bp-with-aside");
+    expect(grid?.children[0]).toHaveClass("bp-with-aside__main");
+    expect(grid?.children[1]).toHaveClass("bp-with-aside__aside");
+    expect(inAside(card.querySelector("a") as Element)).toBe(true);
   });
 });

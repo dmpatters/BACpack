@@ -749,8 +749,8 @@ def _apply_mappings(row: Connector, connector: dict, objects: dict) -> None:
         if found is None:
             row.mappings.append(ConnectorMapping(object=objects[mapping["object_key"]], **values))
         else:
-            for field, value in values.items():
-                setattr(found, field, value)
+            for name, value in values.items():
+                setattr(found, name, value)
     writes = {_stored_point(w): w for w in row.write_mappings}
     for mapping in connector["write_mappings"]:
         values = {field: mapping[field] for field in ("remote_object_type", "remote_object_instance", "remote_property", "remote_array_index", "priority")}

@@ -24,13 +24,14 @@ from bacpypes3.pdu import IPv4Address
 
 from . import clock_sync, config_save, device_clock, gc_freeze, history_writer, lifecycle
 from .bacnet_client import BacnetClient
-from .bacnet_connectors import BacnetConnectorRunner
+from .bacnet_connectors import SHUTDOWN_RELINQUISH_SECONDS, BacnetConnectorRunner
 from .client_requests import ClientRequestPoller
 from .schedule_external import ExternalScheduleWriter
 from .object_builder import build_application
 from .db import make_engine, make_session_factory
 from .device_network import resolve_network
 from .device_watch import DeviceWatch
+from .fault_sequence_runner import FaultSequenceRunner
 from .live_config import ObjectReloader
 from .log_capture import install_log_capture
 from .models import Device, get_or_create_settings
@@ -194,6 +195,7 @@ async def _serve_device(session_factory, device_id: int, *, freeze_gc: bool = Fa
     client_requests = None
     schedule_writer = None
     simulation_runner = None
+    fault_runner = None
     clean_stop = False
     try:
         device, objects, bind_address, network = _load_device_config(session_factory, device_id)
@@ -236,6 +238,8 @@ async def _serve_device(session_factory, device_id: int, *, freeze_gc: bool = Fa
         schedule_writer.start()
         simulation_runner = SimulationRunner(session_factory, app, device_id)
         simulation_runner.start()
+        fault_runner = FaultSequenceRunner(session_factory, app, device_id, connector_runner=connector_runner)
+        fault_runner.start()
         _mark_running(session_factory, device_id)
     except Exception as exc:
         logger.exception("device %d failed to start", device_id)
@@ -249,6 +253,8 @@ async def _serve_device(session_factory, device_id: int, *, freeze_gc: bool = Fa
             schedule_writer.stop()
         if simulation_runner is not None:
             simulation_runner.stop()
+        if fault_runner is not None:
+            fault_runner.stop()
         if app is not None:
             app.close()
         device_clock.uninstall()
@@ -260,7 +266,7 @@ async def _serve_device(session_factory, device_id: int, *, freeze_gc: bool = Fa
             session_factory,
             device_id,
             pending_writes=pending_writes,
-            runners=(connector_runner, simulation_runner),
+            runners=(connector_runner, simulation_runner, fault_runner),
             reloader=reloader,
             tick_seconds=STOP_CHECK_TICK_SECONDS,
             reloads_held=lambda: app.applying_restore,
@@ -272,9 +278,12 @@ async def _serve_device(session_factory, device_id: int, *, freeze_gc: bool = Fa
         schedule_writer.stop()
         simulation_runner.stop()
         if clean_stop:
-            await connector_runner.shutdown()
+            await asyncio.gather(
+                connector_runner.shutdown(), fault_runner.shutdown(SHUTDOWN_RELINQUISH_SECONDS)
+            )
         else:
             connector_runner.stop()
+            fault_runner.stop()
         app.close()
         device_clock.uninstall()
         # Saves queued by the handlers and runners above must land before the

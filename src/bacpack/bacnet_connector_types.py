@@ -57,6 +57,22 @@ class ConnectorConfig:
 
 
 @dataclass
+class ProxyTarget:
+    """The remote point behind a local proxy object. `commandable` is whether
+    the remote showed a priority array at the last read (None: not read yet)."""
+
+    config: ConnectorConfig
+    mapping: ReadMapping
+    commandable: Optional[bool]
+
+
+def remote_key(config: ConnectorConfig, mapping: ReadMapping) -> tuple:
+    """Which remote point a proxy reads: another connector, device, address
+    or point means what was read from the old one says nothing about it."""
+    return (config.id, config.remote_instance, config.remote_address, mapping.point)
+
+
+@dataclass
 class Commanded:
     """A remote point this device wrote, kept until it's relinquished --
     including after its mapping or connector is gone."""

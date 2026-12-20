@@ -36,8 +36,8 @@ TREND_COLUMNS = frozenset({
     "trend_notification_threshold", "trend_notification_class_instance", "trend_event_enable",
     "trend_notify_type", "trend_event_detection_enable",
 })
-# Read live by a runner already (SimulationRunner): nothing to rebuild.
-RUNNER_COLUMNS = frozenset({"simulation"})
+# Read live by a runner already (SimulationRunner, FaultSequenceRunner): nothing to rebuild.
+RUNNER_COLUMNS = frozenset({"simulation", "fault_sequence"})
 # A replaced schedule re-commands its local targets only when these change;
 # a value change writes through its own evaluation.
 _SCHEDULE_COMMAND_COLUMNS = frozenset({"schedule_write_targets", "schedule_priority"})

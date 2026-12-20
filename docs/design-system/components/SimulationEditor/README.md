@@ -1,6 +1,6 @@
 The Simulation tab: choose how an object's value moves, set only the fields that kind needs, and see an example of the result beside the form.
 
-**Markup.** `div.bp-sim` with two children: `form.bp-sim__form` (the enable checkbox with its help line, then `bp-fieldset` groups) and `div.bp-sim__preview` holding a `bp-chart` (see `TrendChart`) drawn from the current field values. Add `bp-sim--off` when simulation is switched off.
+**Markup.** `div.bp-with-aside` (see `WithAside`): `bp-with-aside__main` holds `form.bp-form` (the enable checkbox with its help line, then `bp-fieldset` groups); `bp-with-aside__aside` holds a `bp-chart` (see `TrendChart`) drawn from the current field values, in a wrapper that takes `bp-sim--off` when simulation is switched off.
 
 **The consumer provides** the object's family, the chosen kind and its field values, the object's unit, state names for multi-state objects, and the code that redraws the preview.
 

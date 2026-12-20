@@ -5,7 +5,7 @@ models. Other responses are plain dicts built in the web/api/ package.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from pydantic import (
     BaseModel,
@@ -33,6 +33,11 @@ class ObjectBatchPatch(Body):
     # With a periodic simulator in `patch`, give each object its own random
     # phase_s so bulk-simulated points don't move in lockstep.
     random_phase: bool = False
+    # With a fault_sequence in `patch`, spread the start: object i of
+    # object_ids starts i * stagger_s later ("even") or a random 0-stagger_s
+    # later ("random"), on top of the sequence's own start_offset_s.
+    stagger_s: int = Field(0, ge=0, le=86400)
+    stagger_mode: Literal["even", "random"] = "even"
 
 
 class ObjectBatchDelete(Body):

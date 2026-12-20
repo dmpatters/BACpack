@@ -7,6 +7,7 @@ import BacnetConnectorDetail, { formatPoint, formatValueMap, parseValueMap } fro
 import { connectorsApi, liveApi, objectsApi } from "../api/endpoints";
 import type { ConnectorDTO } from "../api/types";
 import { expectNamedControls } from "../testing/controls";
+import { inAside, inMain, gridOf } from "../testing/layout";
 
 vi.mock("../api/endpoints", () => ({
   connectorsApi: {
@@ -694,5 +695,19 @@ describe("BacnetConnectorDetail", () => {
     await openAdd("read");
     await openAdd("write");
     expectNamedControls(document.body);
+  });
+});
+
+describe("BacnetConnectorDetail layout", () => {
+  it("puts Settings in main, Status and Delete in the right-hand column, and the mapping tables below", async () => {
+    renderPage();
+    expect(inMain(await screen.findByRole("group", { name: "Settings" }))).toBe(true);
+    const status = screen.getByRole("region", { name: "Status" });
+    expect(inAside(status)).toBe(true);
+    expect(await within(status).findByText("10.0.0.7")).toBeInTheDocument();
+    await waitFor(() => expect(within(status).getByText("Mappings").nextElementSibling).toHaveTextContent("2"));
+    expect(inAside(screen.getByRole("button", { name: "Delete connector" }))).toBe(true);
+    expect(gridOf(screen.getByRole("table", { name: "Read mappings" }))).toBeNull();
+    expect(gridOf(screen.getByRole("heading", { name: /^Write mappings/ }))).toBeNull();
   });
 });

@@ -112,6 +112,12 @@ describe("DeviceProcessTab", () => {
     renderTab();
 
     expect(columnOf(await screen.findByTestId("process-info"))).toBe(0);
+    // Each section in either column opens with a heading of the same level.
+    const processHeading = screen.getByRole("heading", { level: 2, name: "Process" });
+    expect(columnOf(processHeading)).toBe(0);
+    expect(processHeading.compareDocumentPosition(screen.getByTestId("process-info"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
     expect(columnOf(screen.getByRole("heading", { name: "Device clock" }))).toBe(0);
     expect(columnOf(screen.getByRole("heading", { name: "Network binding" }))).toBe(1);
     expect(columnOf(await screen.findByTestId("capabilities-summary"))).toBe(1);

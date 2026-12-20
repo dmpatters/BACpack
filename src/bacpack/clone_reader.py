@@ -13,6 +13,7 @@ from .models import (
     ALARMABLE_TYPES,
     ANALOG_TYPES,
     BINARY_TYPES,
+    COMMAND_FAILURE_TYPES,
     COMMANDABLE_TYPES,
     INPUT_TYPES,
     MULTISTATE_TYPES,
@@ -47,6 +48,8 @@ def _properties_for(object_type: str) -> tuple:
         props += _ALARM_COMMON
         if object_type in ANALOG_TYPES:
             props += ["high-limit", "low-limit", "deadband", "limit-enable"]
+        elif object_type in COMMAND_FAILURE_TYPES:
+            pass
         elif object_type in BINARY_TYPES:
             props.append("alarm-value")
         else:

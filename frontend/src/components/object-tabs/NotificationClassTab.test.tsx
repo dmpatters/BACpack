@@ -11,6 +11,8 @@ import { describe, expect, it, vi } from "vitest";
 import { RecipientListEditor, emptyRecipient, recipientSummary } from "./NotificationClassTab";
 import NotificationClassTab from "./NotificationClassTab";
 import { expectNamedControls } from "../../testing/controls";
+import { OnObjectPage } from "../../testing/objectPage";
+import { inAside, inMain } from "../../testing/layout";
 import type { BacnetObjectDTO, NotificationRecipientEntry } from "../../api/types";
 import { objectsApi } from "../../api/endpoints";
 
@@ -401,5 +403,25 @@ describe("recipientSummary", () => {
       true,
     );
     expect(summary).toBe("pid 1 · Mon, Wed · all day · all transitions");
+  });
+});
+
+describe("NotificationClassTab layout", () => {
+  it("puts the form in main and 'This class' with its recipient count in the right column", () => {
+    const obj = makeObj({ notification_recipient_list: [emptyRecipient(), emptyRecipient()] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="recipients">
+          <NotificationClassTab deviceId={1} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+    const card = screen.getByRole("region", { name: "This class" });
+    expect(inAside(card)).toBe(true);
+    expect(card).toHaveTextContent("notification-class:1");
+    expect(card).toHaveTextContent("2 recipients");
+    expect(inMain(screen.getByRole("group", { name: "Routing" }))).toBe(true);
+    expect(screen.queryByRole("region", { name: "This object" })).toBeNull();
   });
 });

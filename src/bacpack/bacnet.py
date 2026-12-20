@@ -13,7 +13,7 @@ from bacpypes3.basetypes import PriorityValue, PropertyIdentifier, StatusFlags
 from bacpypes3.errors import PropertyError
 from bacpypes3.primitivedata import Null, Real
 
-from . import bacpypes3_compat, config_save, log_names, object_config
+from . import bacpypes3_compat, config_save, fault_cover, log_names, object_config
 from .models import ANALOG_TYPES, BINARY_TYPES, BacnetObject
 from .point_config import validate_relinquish_default
 
@@ -339,10 +339,18 @@ async def write_feed_value(obj, value, forward: bool = True) -> bool:
     False if skipped. Inputs are written only while not out of service;
     Output/Value objects always, at FEED_PRIORITY. `value=None` relinquishes the feed's slot.
 
-    On a proxy object a relinquish goes to the remote first. `forward=False`
-    keeps it local: the BACnet connector releasing its own read feed must
-    not clear the remote's priority 10.
+    A point under a fault sequence swallows the write (True) and keeps what
+    was asked for (fault_cover). On a proxy object a relinquish goes to the
+    remote first. `forward=False` keeps it local: the BACnet connector
+    releasing its own read feed must not clear the remote's priority 10.
     """
+    if fault_cover.intercept(obj, value):
+        return True
+    return await apply_feed_value(obj, value, forward)
+
+
+async def apply_feed_value(obj, value, forward: bool = True) -> bool:
+    """write_feed_value without the fault sequence's pause."""
     if not hasattr(obj, "priorityArray"):
         if obj.outOfService:
             return False
@@ -372,6 +380,43 @@ async def write_feed_value(obj, value, forward: bool = True) -> bool:
             priority=FEED_PRIORITY,
         )
     return True
+
+
+def apply_sequence_value(obj, value) -> None:
+    """A fault sequence's value write: slot 10 on a commandable point (where a
+    feed's would go), Present_Value on an input. Sets the slot directly, as
+    the relinquish does, so Present_Value, COV and alarm evaluation follow but
+    a proxy forwards nothing and no write lock or range check applies (the
+    value was checked when the sequence was set)."""
+    typed = typed_present_value(obj, value)
+    if hasattr(obj, "priorityArray"):
+        obj.priorityArray[FEED_PRIORITY - 1] = PriorityValue(typed)
+    else:
+        obj.presentValue = typed
+
+
+def release_sequence_slot(obj) -> None:
+    """Empty slot 10 on a commandable point."""
+    if hasattr(obj, "priorityArray"):
+        _relinquish(obj, FEED_PRIORITY)
+
+
+def feed_slot_content(obj):
+    """What a sequence will overwrite: slot 10's PriorityValue on a commandable
+    point, Present_Value on an input."""
+    if hasattr(obj, "priorityArray"):
+        return obj.priorityArray[FEED_PRIORITY - 1]
+    return obj.presentValue
+
+
+def restore_feed_slot(obj, saved) -> None:
+    """Put back what feed_slot_content saved; an empty slot 10 is relinquished."""
+    if not hasattr(obj, "priorityArray"):
+        obj.presentValue = saved
+    elif saved.null is None:
+        obj.priorityArray[FEED_PRIORITY - 1] = saved
+    else:
+        _relinquish(obj, FEED_PRIORITY)
 
 
 async def write_manual_value(obj, value) -> None:

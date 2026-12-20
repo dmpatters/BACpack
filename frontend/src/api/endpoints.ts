@@ -146,12 +146,13 @@ export const objectsApi = {
     deviceId: number,
     objectIds: number[],
     patch: Record<string, unknown>,
-    options: { randomPhase?: boolean } = {}
+    options: { randomPhase?: boolean; staggerSeconds?: number; staggerMode?: "even" | "random" } = {}
   ) =>
     api.patch<BacnetObjectDTO[]>(`/api/devices/${deviceId}/objects/batch`, {
       object_ids: objectIds,
       patch,
       ...(options.randomPhase ? { random_phase: true } : {}),
+      ...(options.staggerSeconds ? { stagger_s: options.staggerSeconds, stagger_mode: options.staggerMode ?? "even" } : {}),
     }),
   batchDelete: (deviceId: number, objectIds: number[]) =>
     api.del<{ deleted: number }>(`/api/devices/${deviceId}/objects/batch`, {
@@ -190,17 +191,30 @@ export const objectsApi = {
   exportCsvUrl: (deviceId: number) => `/api/devices/${deviceId}/objects/export.csv`,
 };
 
+// Both return the object with its refreshed fault_sequence_status.
+export const faultSequenceApi = {
+  start: (deviceId: number, objectId: number) =>
+    api.post<BacnetObjectDTO>(`/api/devices/${deviceId}/objects/${objectId}/fault-sequence/start`),
+  stop: (deviceId: number, objectId: number) =>
+    api.post<BacnetObjectDTO>(`/api/devices/${deviceId}/objects/${objectId}/fault-sequence/stop`),
+};
+
 // Whole-server JSON config. Unlike the per-device CSV path above, import
 // defaults to a dry run: the caller sees the create/update/delete plan
 // before committing, since a whole-server sync's blast radius is much
 // bigger than one device's object list.
 // Apply sends back the preview's plan_digest; a 409 means the server's plan
 // changed since the preview, so the page previews again.
+// includeRunning adds the fault sequences playing now to the file;
+// startSequences (apply only) starts the ones the file lists, and is left out
+// when undefined so the server's default (all stopped) holds.
 export const configApi = {
-  exportUrl: () => "/api/config/export",
-  import: (file: File, dryRun: boolean, planDigest?: string): Promise<ConfigSyncPlan> => {
+  exportUrl: (includeRunning = false) =>
+    includeRunning ? "/api/config/export?include_running=true" : "/api/config/export",
+  import: (file: File, dryRun: boolean, planDigest?: string, startSequences?: boolean): Promise<ConfigSyncPlan> => {
     const params = new URLSearchParams({ dry_run: String(dryRun) });
     if (planDigest !== undefined) params.set("plan_digest", planDigest);
+    if (startSequences !== undefined) params.set("start_sequences", String(startSequences));
     return postImport<ConfigSyncPlan>(`/api/config/import?${params}`, file, planDigest !== undefined);
   },
 };

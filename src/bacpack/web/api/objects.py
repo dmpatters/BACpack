@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ... import object_config
+from ... import fault_sequence_state, object_config
 from ...models import BacnetObject, ConnectorMapping
 from ...objects.schedule_config import normalize_write_targets
 from ...db import lock_both_files
@@ -23,6 +23,7 @@ from ._object_validation import (
     check_device_or_409,
     check_object_or_400,
     check_trend_identity_or_409,
+    normalized_fault_sequence,
     normalized_simulation,
     refuse_delete_of_referenced,
 )
@@ -53,6 +54,7 @@ def create_object(device_id: int, body: ObjectCreate, session: Session = Depends
     data = body.model_dump()
     data["schedule_write_targets"] = normalize_write_targets(data["schedule_write_targets"], device_id)
     check_object_or_400(data)
+    data["fault_sequence"] = normalized_fault_sequence(data, set_by_request=True)
     data["simulation"] = normalized_simulation(
         session,
         object_type=body.object_type,
@@ -88,6 +90,10 @@ def update_object(
         updates["schedule_write_targets"] = normalize_write_targets(updates["schedule_write_targets"], device_id)
     row = {**object_config.row_from_object(obj), **updates}
     check_object_or_400(row)
+    if "fault_sequence" in updates:
+        updates["fault_sequence"] = row["fault_sequence"] = normalized_fault_sequence(
+            row, set_by_request=True, saved=obj.fault_sequence
+        )
     if "simulation" in updates:
         updates["simulation"] = normalized_simulation(
             session,
@@ -103,6 +109,8 @@ def update_object(
     for field, value in updates.items():
         setattr(obj, field, value)
     seed_last_notify_record(obj, was_reporting)
+    if "fault_sequence" in updates and updates["fault_sequence"] is None:
+        fault_sequence_state.clear(obj)
     if "trend_sample_cap" in updates:
         apply_sample_cap(session, obj)
     session.commit()

@@ -11,6 +11,7 @@ import {
   MAX_TREND_SAMPLE_CAP,
 } from "../../constants";
 import Button from "../Button";
+import ObjectTabLayout from "../ObjectTabLayout";
 import Callout from "../Callout";
 import { errorMessage } from "../Banner";
 import { CheckField, Field, Fieldset, Form, FormActions, FormGrid, Segmented } from "../Form";
@@ -94,8 +95,8 @@ export default function TrendingTab({
   const usage = storage?.trends.find((t) => t.object_id === objectId);
 
   return (
-    // Settings on the left, the chart on the right (stacked below 1100px).
-    <div className="bp-tab-split">
+    <ObjectTabLayout>
+    <div className="bp-stack">
       <Form
         onSubmit={(e) => {
           e.preventDefault();
@@ -315,6 +316,7 @@ export default function TrendingTab({
         </div>
       )}
     </div>
+    </ObjectTabLayout>
   );
 }
 

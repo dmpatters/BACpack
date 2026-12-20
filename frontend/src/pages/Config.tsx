@@ -7,10 +7,13 @@ import Button, { buttonClass } from "../components/Button";
 import PageHeader from "../components/PageHeader";
 import Callout from "../components/Callout";
 import { useConfirm } from "../components/ConfirmDialog";
-import { Field, Fieldset, Form, FormActions, SettingsColumn } from "../components/Form";
+import { CheckField, Field, Fieldset, Form, FormActions } from "../components/Form";
+import Card from "../components/Card";
+import WithAside from "../components/WithAside";
 import { ActionStatus, ErrorBlock } from "../components/AsyncState";
 import ImportPlan, { importPlanSummary, type PlanGroup } from "../components/ImportPlan";
 import { plural } from "../utils/text";
+import { cleanupsDroppedText } from "../utils/faultSequence";
 import { usePageTitle } from "../utils/usePageTitle";
 
 // What the dialog names before an apply: the deletions are what can't be undone.
@@ -23,7 +26,8 @@ export function applySummary(plan: ConfigSyncPlan): string {
     objects > 0 ? `${objects} ${objects === 1 ? "object" : "objects"}` : null,
   ].filter(Boolean);
   const one = devices + objects === 1;
-  return `It deletes ${parts.join(" and ")} and ${one ? "its" : "their"} trend history.`;
+  const owed = cleanupsDroppedText(plan.cleanups_owed ?? 0, "Applying");
+  return `It deletes ${parts.join(" and ")} and ${one ? "its" : "their"} trend history.${owed && ` ${owed}`}`;
 }
 
 // The plan's headline: device changes, then the object changes across devices.
@@ -71,6 +75,9 @@ export default function Config() {
   const [plan, setPlan] = useState<ConfigSyncPlan | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [applied, setApplied] = useState("");
+  const [includeRunning, setIncludeRunning] = useState(false);
+  // Ticked to match a file that lists running sequences.
+  const [startSequences, setStartSequences] = useState(true);
   // Set once a plan-changed apply has re-run the preview.
   const [replanned, setReplanned] = useState(false);
   const { ask, dialog } = useConfirm();
@@ -90,7 +97,9 @@ export default function Config() {
   const preview = useMutation({
     mutationFn: (f: File) => configApi.import(f, true),
     onSuccess: (result, f) => {
-      if (f === chosen.current) setPlan(result);
+      if (f === chosen.current) {
+        setPlan(result);
+      }
     },
     onError: (err, f) => {
       if (f !== chosen.current) return;
@@ -100,7 +109,11 @@ export default function Config() {
   });
 
   const apply = useMutation({
-    mutationFn: () => configApi.import(file as File, false, plan?.plan_digest),
+    // The parameter goes only with a file that has the question.
+    mutationFn: () =>
+      plan?.sequences_in_file
+        ? configApi.import(file as File, false, plan.plan_digest, startSequences)
+        : configApi.import(file as File, false, plan?.plan_digest),
     onMutate: () => setReplanned(false),
     onSuccess: (result) => {
       setPlan(null);
@@ -128,16 +141,34 @@ export default function Config() {
     <>
       <PageHeader title="Config" />
       {dialog}
-      <SettingsColumn>
-        <Fieldset legend="Export">
-          <p>
-            <a href={configApi.exportUrl()}>Download bacpack-config.json</a>
-          </p>
-          <p className="bp-help">
-            Passwords, tokens and header values are left out.
-          </p>
-        </Fieldset>
-
+      <WithAside
+        aside={
+          <>
+            <Card title="Export">
+              <p>
+                <a href={configApi.exportUrl(includeRunning)}>Download bacpack-config.json</a>
+              </p>
+              <CheckField
+                label="Start running sequences after import"
+                help="Marks the fault sequences playing now, so an import can start them."
+                checked={includeRunning}
+                onChange={(e) => setIncludeRunning(e.target.checked)}
+              />
+              <p className="bp-help">
+                Passwords, tokens and header values are left out.
+              </p>
+            </Card>
+            <Card title="Sample building">
+              <p>An air handler and three VAV boxes.</p>
+              <p>
+                <Link className={buttonClass()} to="/devices/sample" aria-haspopup="dialog">
+                  Load sample building
+                </Link>
+              </p>
+            </Card>
+          </>
+        }
+      >
         <Fieldset legend="Import">
           <p className="bp-help">Connectors are matched by name.</p>
           <Form
@@ -155,6 +186,7 @@ export default function Config() {
                 required
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
+                  setStartSequences(true);
                   setPlan(null);
                   preview.reset();
                   apply.reset();
@@ -169,15 +201,6 @@ export default function Config() {
             <ActionStatus action={preview} failed="Couldn't preview the file" />
           </Form>
         </Fieldset>
-
-      <Fieldset legend="Sample building">
-        <p>An air handler and three VAV boxes.</p>
-        <p>
-          <Link className={buttonClass()} to="/devices/sample" aria-haspopup="dialog">
-            Load sample building
-          </Link>
-        </p>
-      </Fieldset>
 
       {plan && (
         <Fieldset legend="Plan">
@@ -204,8 +227,24 @@ export default function Config() {
               </ul>
             </Callout>
           )}
+          {plan.sequences_in_file && plan.sequences_in_file.running > 0 && (
+            <>
+              <p>This file starts {plural(plan.sequences_in_file.running, "sequence")}.</p>
+              {plan.sequences_in_file.to_controller > 0 && (
+                <Callout tone="danger">
+                  {plan.sequences_in_file.to_controller} of them send to real controllers.
+                </Callout>
+              )}
+              <CheckField
+                label="Start them after import"
+                checked={startSequences}
+                onChange={(e) => setStartSequences(e.target.checked)}
+              />
+            </>
+          )}
           <Callout tone="warn" lead="Import is a full sync.">
             Devices and objects not in the file are deleted.
+            {plan.cleanups_owed ? ` ${cleanupsDroppedText(plan.cleanups_owed, "Applying")}` : null}
           </Callout>
           <FormActions>
             <Button
@@ -233,7 +272,7 @@ export default function Config() {
       ) : (
         <ActionStatus action={apply} failed="Couldn't apply the configuration" done={applied} />
       )}
-      </SettingsColumn>
+      </WithAside>
     </>
   );
 }

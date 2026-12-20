@@ -694,3 +694,25 @@ def test_validate_refuses_a_trended_notification_class():
     row = ParsedRow(3, {"object_type": "notification-class", "instance_number": 1, "name": "NC-1", "trended": True})
     with pytest.raises(CsvImportError, match="row 3: a Notification Class can't be trended"):
         validate_objects_csv([row], {})
+
+
+def test_a_fault_sequence_round_trips_as_a_json_cell():
+    sequence = {
+        "loop": True,
+        "start_offset_s": 5,
+        "target": "local",
+        "steps": [
+            {"state": "normal", "seconds": 60},
+            {"state": "fault", "reliability": "no-sensor", "seconds": 20},
+        ],
+    }
+    text = export_objects_csv(
+        [BacnetObject(object_type="analog-input", instance_number=1, name="AI-1", units="percent", fault_sequence=sequence)]
+    )
+    assert json.loads(_exported_row_from_text(text)["fault_sequence"]) == sequence
+    (row,) = parse_objects_csv(text)
+    assert row.values["fault_sequence"] == sequence
+
+
+def _exported_row_from_text(text: str) -> dict:
+    return next(csv.DictReader(io.StringIO(text)))

@@ -27,7 +27,8 @@ from ..bacnet import (
     normalized_attr,
 )
 from ..models import BacnetObject
-from .alarm_config import MULTISTATE_ALARM_CONFIG_ATTRS, AlarmConfigWritable
+from .alarm_config import MULTISTATE_ALARM_CONFIG_ATTRS, OUTPUT_ALARM_CONFIG_ATTRS, AlarmConfigWritable
+from .command_failure import CommandFailureAlgorithm, FeedbackTracksCommand
 
 
 class WritePropertyAllowlistedMultiState(WritePropertyAllowlisted):
@@ -197,8 +198,7 @@ class ValidatedMultiStateValueObject(
 
 # bacpypes3 0.0.106 has no multi-state IR (intrinsic reporting) classes, so
 # these follow its BinaryInputObjectIR pattern. ChangeOfStateEventAlgorithm
-# binds pAlarmValues to alarmValues for every non-binary type. No Multi-state
-# Output: it needs CommandFailure, which bacpypes3 doesn't implement.
+# binds pAlarmValues to alarmValues for every non-binary type.
 class MultiStateInputObjectIR(MultiStateInputObject):
     _event_algorithm: ChangeOfStateEventAlgorithm
     _required = (
@@ -272,3 +272,45 @@ class ValidatedMultiStateValueObjectIR(
     MultiStateValueObjectIR,
 ):
     _WRITABLE_ATTRS = WritePropertyAllowlistedMultiState._WRITABLE_ATTRS | MULTISTATE_ALARM_CONFIG_ATTRS
+
+
+class AlarmingMultiStateOutputObject(FeedbackTracksCommand, MultiStateOutputObject):
+    """The Multi-state Output with Command Failure reporting; upstream has no
+    such class."""
+
+    _event_algorithm: CommandFailureAlgorithm
+    _required = (
+        "timeDelay",
+        "notificationClass",
+        "feedbackValue",
+        "eventEnable",
+        "ackedTransitions",
+        "notifyType",
+        "eventTimeStamps",
+        "eventDetectionEnable",
+    )
+    _optional = (  # pyright: ignore[reportAssignmentType]  # bacpypes3 declares the wrong type
+        "eventMessageTexts",
+        "eventMessageTextsConfig",
+        "eventAlgorithmInhibitReference",
+        "timeDelayNormal",
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        bacpypes3_compat.attach_event_algorithm(self, CommandFailureAlgorithm(None, self))
+        self._track_feedback()
+
+
+class ValidatedMultiStateOutputObjectIR(
+    StatusFlagsMonitored, WritePropertyAllowlistedMultiState,
+    RelinquishDefaultWritable,
+    AlarmConfigWritable,
+    BacnetWriteLocked,
+    StateTextEditable,
+    MultiStateCOV,
+    MultiStateRangeValidated,
+    ProxyForwarding,
+    AlarmingMultiStateOutputObject,
+):
+    _WRITABLE_ATTRS = WritePropertyAllowlistedMultiState._WRITABLE_ATTRS | OUTPUT_ALARM_CONFIG_ATTRS

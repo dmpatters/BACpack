@@ -13,10 +13,10 @@ from bacpypes3.local.schedule import ScheduleObject
 
 from . import bacpypes3_compat, log_names
 from .models import INPUT_TYPES
+from .objects.command_failure import FeedbackTracksCommand, feedback_mode, set_feedback_mode
 from .objects.schedule import WritingScheduleObject
 
 logger = logging.getLogger(__name__)
-
 
 
 def _has(obj, prop: str) -> bool:
@@ -144,6 +144,8 @@ def carry_runtime(old, new, changed: frozenset) -> None:
         new.eventState = old.eventState
         new.ackedTransitions = list(old.ackedTransitions)
         new.eventTimeStamps = list(old.eventTimeStamps)
+    if isinstance(old, FeedbackTracksCommand) and isinstance(new, FeedbackTracksCommand):
+        set_feedback_mode(new, feedback_mode(old))
     # One evaluation against the current value: a limit raised past it
     # returns to normal through a normal transition.
     start_alarm_evaluation(new)

@@ -9,7 +9,7 @@ import RestartAllButton from "../components/RestartAllButton";
 import RestartUiButton from "../components/RestartUiButton";
 import Button from "../components/Button";
 import PageHeader from "../components/PageHeader";
-import { Field, Fieldset, Form, FormActions, SettingsColumn } from "../components/Form";
+import { Field, Fieldset, Form, FormActions } from "../components/Form";
 import { ActionStatus, Loading } from "../components/AsyncState";
 import { differs, useUnsavedChanges } from "../components/UnsavedChanges";
 import { usePageTitle } from "../utils/usePageTitle";
@@ -101,7 +101,6 @@ export default function NetworkSettings() {
       </div>
       <Banner notice={notice} />
 
-      <SettingsColumn>
       <Form
         onSubmit={(e) => {
           e.preventDefault();
@@ -133,7 +132,6 @@ export default function NetworkSettings() {
           />
         </Fieldset>
       </Form>
-      </SettingsColumn>
     </>
   );
 }

@@ -13,11 +13,11 @@ from typing import Any, Awaitable, Callable
 
 from bacpack.db import history_db_path
 
-LOCK_SECONDS = 1.0
-# A save on the loop stalls it for nearly all of LOCK_SECONDS (about 0.95 s).
-# A shared CI runner's VM can stall it 0.4 s on its own, so the bound sits
-# between the two rather than near zero.
-MAX_GAP_SECONDS = 0.6
+LOCK_SECONDS = 2.0
+# A save on the loop stalls it for nearly all of LOCK_SECONDS (about 1.95 s).
+# A shared CI runner's VM stalls the whole process up to about 0.65 s on its
+# own, so the bound sits halfway between the two rather than near zero.
+MAX_GAP_SECONDS = 1.0
 TICK_SECONDS = 0.02
 
 

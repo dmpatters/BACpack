@@ -12,7 +12,7 @@ from . import bacpack_version
 from .application import LoggingApplication
 from .bacnet import WritePropertyAllowlisted
 from .capabilities import BBC_BIBBS, capabilities_report, executed_services, object_types_supported
-from .models import ALARMABLE_TYPES, COMMANDABLE_TYPES, INPUT_TYPES, BacnetObject, Device
+from .models import ALARMABLE_TYPES, COMMAND_FAILURE_TYPES, COMMANDABLE_TYPES, INPUT_TYPES, BacnetObject, Device
 from .object_builder import OBJECT_CLASSES, build_application
 from .objects.alarm_config import AlarmConfigWritable
 from .objects.network_port import build_network_port_object
@@ -70,6 +70,8 @@ def _row(object_type: str, row_id: int, *, full: bool) -> BacnetObject:
             values["alarm_time_delay_normal"] = 0
             if family == "analog":
                 values.update(alarm_high_limit=90.0, alarm_low_limit=10.0)
+            elif object_type in COMMAND_FAILURE_TYPES:
+                pass
             elif family == "binary":
                 values["alarm_value"] = True
             else:
@@ -383,9 +385,6 @@ def render_annex_a_other() -> str:
     )
 
 
-_LEVEL_FAMILIES = ("analog-", "binary-", "multi-state-")
-
-
 def render_object_types() -> str:
     executed = executed_services(LoggingApplication)
     created = _yes_no("create-object" in executed)
@@ -397,8 +396,6 @@ def render_object_types() -> str:
     ]
     for object_type in STANDARD_TYPES:
         lines = [f"### {object_type}", "", f"Can be created: {created}. Can be deleted: {deleted}."]
-        if object_type.startswith(_LEVEL_FAMILIES) and object_type not in ALARMABLE_TYPES:
-            lines += ["", "Intrinsic reporting: not supported."]
         rows = [
             (row.name, _yes_no(row.writable), row.condition)
             for row in _property_table(object_type, samples[object_type])

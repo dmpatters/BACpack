@@ -22,6 +22,7 @@ import { CheckField, Fieldset, Form, FormActions } from "../Form";
 import { ActionStatus, ErrorBlock } from "../AsyncState";
 import SidePanel from "../SidePanel";
 import StatusPill from "../StatusPill";
+import ObjectTabLayout from "../ObjectTabLayout";
 import { differs, useDraft, useUnsavedChanges } from "../UnsavedChanges";
 import { useObjectLive } from "../../utils/useLiveState";
 
@@ -88,6 +89,7 @@ export default function DatesTab({ deviceId, obj }: { deviceId: number; obj: Bac
   const entryTitle = editing === null ? "Add entry" : `Edit entry ${editing + 1}`;
 
   return (
+    <ObjectTabLayout>
     <div className="bp-stack">
       {today && (
         <div className="bp-cluster">
@@ -222,5 +224,6 @@ export default function DatesTab({ deviceId, obj }: { deviceId: number; obj: Bac
         />
       </Form>
     </div>
+    </ObjectTabLayout>
   );
 }

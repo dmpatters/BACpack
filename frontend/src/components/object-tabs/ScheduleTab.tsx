@@ -16,6 +16,7 @@ import CalendarEntryFields from "../CalendarEntryFields";
 import { deviceDate, entryProblem } from "../../utils/calendarDates";
 import { changedFields } from "../../utils/objectForm";
 import ScheduleGrid from "../ScheduleGrid";
+import ObjectTabLayout from "../ObjectTabLayout";
 import StateEditor from "../StateEditor";
 import ValueControl from "../ValueControl";
 import { duplicateTimes, firstOtherValue, nextEntryTime, timeProblem, type ValueNaming } from "../../utils/scheduleGrid";
@@ -90,6 +91,7 @@ export default function ScheduleTab({ deviceId, obj }: { deviceId: number; obj: 
   }
 
   return (
+    <ObjectTabLayout>
     <ScheduleEditor
       obj={obj}
       deviceId={deviceId}
@@ -103,6 +105,7 @@ export default function ScheduleTab({ deviceId, obj }: { deviceId: number; obj: 
       saving={save.isPending}
       onSave={onSave}
     />
+    </ObjectTabLayout>
   );
 }
 
@@ -384,7 +387,6 @@ function ScheduleEditor({
 
   return (
     <Form
-      className="bp-form--wide"
       onSubmit={(e) => {
         e.preventDefault();
         submit();

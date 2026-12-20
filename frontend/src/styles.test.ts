@@ -50,7 +50,18 @@ describe("styles.css Tailwind theme", () => {
     const out = await build([]);
     expect(out).toMatch(/\.bp-form:not\(\.bp-fieldset \.bp-form\)[^{]*\{[^}]*margin-block/);
     expect(out).toMatch(/\.bp-fieldset:not\(\.bp-form \.bp-fieldset, \.bp-fieldset \.bp-fieldset\)[^{]*\{[^}]*margin-block/);
-    // A fieldset holding its form, or standing alone, stops where a form does.
-    expect(out).toMatch(/\.bp-fieldset:not\(\.bp-form \.bp-fieldset, \.bp-fieldset \.bp-fieldset\)\s*\{[^}]*max-width:\s*var\(--form-max\)/);
+    // A form fills its column: nothing caps its width.
+    expect(out).not.toMatch(/\.bp-fieldset:not\(\.bp-form \.bp-fieldset, \.bp-fieldset \.bp-fieldset\)[^{]*\{[^}]*max-width/);
+  });
+
+  // About's capability tables: BIBB Status, Services Direction and Object
+  // types Identifier all start where Direction does (75%).
+  it("starts Status, Direction and Identifier at the same place", async () => {
+    const out = await build([]);
+    const width = (cls: string) => Number(out.match(new RegExp(`\\.${cls}\\s*\\{[^}]*width:\\s*(\\d+)%`))?.[1]);
+    const direction = width("bp-caps-col--service") + width("bp-caps-col--kind");
+    expect(direction).toBe(75);
+    expect(width("bp-caps-col--bibb") + width("bp-caps-col--title")).toBe(direction);
+    expect(width("bp-caps-col--type")).toBe(direction);
   });
 });

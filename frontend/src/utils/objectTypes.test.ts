@@ -66,14 +66,16 @@ describe("canBeScheduleWriteTarget", () => {
 });
 
 describe("isAlarmingCapable", () => {
-  it("covers the 7 intrinsic-reporting types", () => {
+  it("covers the 9 intrinsic-reporting types, outputs included", () => {
     for (const t of [
       "analog-input",
       "analog-output",
       "analog-value",
       "binary-input",
+      "binary-output",
       "binary-value",
       "multi-state-input",
+      "multi-state-output",
       "multi-state-value",
     ]) {
       expect(isAlarmingCapable(t)).toBe(true);
@@ -81,7 +83,7 @@ describe("isAlarmingCapable", () => {
   });
 
   it("excludes the types with no intrinsic reporting", () => {
-    for (const t of ["binary-output", "multi-state-output", "schedule", "calendar", "notification-class"]) {
+    for (const t of ["schedule", "calendar", "notification-class"]) {
       expect(isAlarmingCapable(t)).toBe(false);
     }
   });

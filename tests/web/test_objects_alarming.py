@@ -625,3 +625,55 @@ def test_create_notification_class_saves_a_recipient_kind_in_any_case(web_client
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["notification_recipient_list"][0]["recipient"]["kind"] == "device"
+
+
+# --- Alarming on Binary and Multi-state Output (command failure) ---------
+
+
+def _output_with_class(web_client, object_type):
+    _create_device(web_client)
+    _create_object(web_client, object_type="notification-class", instance_number=1, name="NC-1", units=None)
+    extra = {"state_text": ["Off", "On", "Auto"]} if object_type == "multi-state-output" else {}
+    return _create_object(web_client, object_type=object_type, instance_number=1, name="OUT-1", units=None, **extra)
+
+
+@pytest.mark.parametrize("object_type", ["binary-output", "multi-state-output"])
+def test_an_output_can_enable_alarming_through_the_api(web_client, object_type):
+    created = _output_with_class(web_client, object_type)
+
+    r = web_client.put(
+        f"/api/devices/599001/objects/{created['id']}",
+        json={"alarming_enabled": True, "notification_class_instance": 1},
+    )
+    assert r.status_code == 200, r.text
+
+    body = web_client.get(f"/api/devices/599001/objects/{created['id']}").json()
+    assert body["alarming_enabled"] is True
+    assert body["notification_class_instance"] == 1
+
+
+@pytest.mark.parametrize("object_type", ["binary-output", "multi-state-output"])
+def test_csv_and_json_round_trip_an_alarming_output(web_client, object_type):
+    created = _output_with_class(web_client, object_type)
+    r = web_client.put(
+        f"/api/devices/599001/objects/{created['id']}",
+        json={"alarming_enabled": True, "notification_class_instance": 1, "alarm_time_delay": 7},
+    )
+    assert r.status_code == 200, r.text
+    before = {
+        key: value
+        for key, value in web_client.get(f"/api/devices/599001/objects/{created['id']}").json().items()
+        if key.startswith("alarm") or key == "notification_class_instance"
+    }
+
+    csv_text = web_client.get("/api/devices/599001/objects/export.csv").text
+    _create_device(web_client, device_id=599002, name="Second Device")
+    r = web_client.post("/api/devices/599002/objects/import", files={"file": ("o.csv", csv_text, "text/csv")})
+    assert r.status_code == 200, r.text
+    copy = next(o for o in web_client.get("/api/devices/599002/objects").json() if o["name"] == "OUT-1")
+    assert {k: v for k, v in copy.items() if k in before} == before
+
+    doc = web_client.get("/api/config/export").json()
+    exported = next(o for o in doc["devices"][0]["objects"] if o["name"] == "OUT-1")
+    assert exported["alarming_enabled"] is True
+    assert exported["alarm_time_delay"] == 7

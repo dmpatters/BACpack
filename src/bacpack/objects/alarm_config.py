@@ -21,6 +21,8 @@ from ..models import BacnetObject
 _COMMON_ALARM_CONFIG_ATTRS = frozenset(
     {"timeDelay", "timeDelayNormal", "eventEnable", "notifyType", "notificationClass", "eventDetectionEnable"}
 )
+# Binary and Multi-state Output alarm on Feedback_Value: no alarm value or limits.
+OUTPUT_ALARM_CONFIG_ATTRS = _COMMON_ALARM_CONFIG_ATTRS
 ANALOG_ALARM_CONFIG_ATTRS = _COMMON_ALARM_CONFIG_ATTRS | {"highLimit", "lowLimit", "deadband", "limitEnable"}
 BINARY_ALARM_CONFIG_ATTRS = _COMMON_ALARM_CONFIG_ATTRS | {"alarmValue"}
 MULTISTATE_ALARM_CONFIG_ATTRS = _COMMON_ALARM_CONFIG_ATTRS | {"alarmValues"}

@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import NetworkSettings from "./NetworkSettings";
 import { LeaveGuard, UnsavedChangesProvider } from "../components/UnsavedChanges";
 import { expectNamedControls } from "../testing/controls";
-import { columnOf, inSettingsColumn } from "../testing/columns";
+import { columnOf } from "../testing/columns";
+import { inAside } from "../testing/layout";
 import { BIND_ADDRESS_HELP, BIND_ADDRESS_PLACEHOLDER } from "../utils/bind";
 import { devicesApi, engineApi, settingsApi } from "../api/endpoints";
 import type { NetworkSettingsDTO } from "../api/types";
@@ -53,11 +54,10 @@ describe("NetworkSettings", () => {
     expect(columnOf(screen.getByRole("heading", { name: "Device bindings" }))).toBeNull();
   });
 
-  it("centres the Network form in the settings column and leaves the bindings table at full width", async () => {
+  it("lets the Network form fill the width, with no right-hand column", async () => {
     renderPage();
-    expect(inSettingsColumn(await screen.findByRole("group", { name: "Network" }))).toBe(true);
-    expect(inSettingsColumn(screen.getByRole("heading", { name: "Device bindings" }))).toBe(false);
-    expect(inSettingsColumn(screen.getByRole("heading", { name: "Network Settings" }))).toBe(false);
+    expect(inAside(await screen.findByRole("group", { name: "Network" }))).toBe(false);
+    expect(document.querySelector(".bp-with-aside, .bp-settings")).toBeNull();
   });
 
   const RUNNING = [{ device_id: 1, bind_address: null, process_status: "running" }] as never;

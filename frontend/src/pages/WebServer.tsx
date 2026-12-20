@@ -7,7 +7,9 @@ import Banner, { LoadError, errorMessage, type Notice } from "../components/Bann
 import Button from "../components/Button";
 import Callout from "../components/Callout";
 import { useConfirm } from "../components/ConfirmDialog";
-import { Field, Fieldset, Form, FormActions, SettingsColumn } from "../components/Form";
+import Card from "../components/Card";
+import { Field, Fieldset, Form, FormActions } from "../components/Form";
+import WithAside from "../components/WithAside";
 import PageHeader from "../components/PageHeader";
 import RestartUiButton from "../components/RestartUiButton";
 import { useUnsavedChanges } from "../components/UnsavedChanges";
@@ -46,10 +48,24 @@ export default function WebServer() {
             </Callout>
           )}
           <Banner notice={notice} />
-          <SettingsColumn>
+          <WithAside
+            aside={
+              data.running && (
+                <Card title="Now serving">
+                  <p>{`${data.running.address}:${data.running.port}`}</p>
+                  {data.certificate && (
+                    <>
+                      <p>{data.certificate.subject}</p>
+                      <p className="bp-help">{`Certificate valid until ${formatUtc(data.certificate.not_after)}`}</p>
+                    </>
+                  )}
+                </Card>
+              )
+            }
+          >
             <ListenAddressForm settings={data} />
             <CertificateSection settings={data} />
-          </SettingsColumn>
+          </WithAside>
         </>
       )}
     </>

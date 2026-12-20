@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from bacpypes3.primitivedata import ObjectIdentifier
 from sqlalchemy import select
 
-from . import log_names, timeutil
+from . import fault_cover, log_names, timeutil
 from .bacnet import write_feed_value
 from .models import BacnetObject
 from .simulation import analog_value, binary_value, family, multistate_value, parse_simulation
@@ -34,6 +34,7 @@ class _Tracked:
     next_due: float = 0.0
     last: Any = None
     last_run: float = 0.0  # the clock at the latest tick that looked at it
+    released: int = 0  # fault_cover.release_count when last looked at
 
 
 class SimulationRunner:
@@ -160,8 +161,15 @@ class SimulationRunner:
             or now < tracked.last_run
         ):
             tracked = _Tracked(raw=raw, object_type=object_type, instance=instance)
+            tracked.released = fault_cover.release_count(object_id)
             self._tracked[object_id] = tracked
         tracked.last_run = now
+        released = fault_cover.release_count(object_id)
+        if released != tracked.released:
+            # A fault sequence let go of the point: its slot holds the
+            # sequence's value, so write the simulator's current one again.
+            tracked.released = released
+            tracked.last = None
         if now < tracked.next_due:
             return
         settings = parse_simulation(object_type, raw)

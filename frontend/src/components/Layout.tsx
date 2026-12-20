@@ -33,6 +33,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { data: version } = useQuery({
     queryKey: ["version"],
     queryFn: versionApi.get,
+    // A tab left open still learns of a new release.
+    refetchInterval: 60 * 60 * 1000,
   });
 
   const { data: auth } = useAuthState();
@@ -65,7 +67,19 @@ export default function Layout({ children }: { children: ReactNode }) {
             Sign out
           </Button>
         )}
-        {version && <span className="bp-nav__version">v{version.version}</span>}
+        {version && (
+          <span className="bp-nav__version">
+            v{version.version}
+            {version.release_url && (
+              <>
+                {" · "}
+                <a className="bp-link" href={version.release_url} target="_blank" rel="noopener noreferrer">
+                  update available
+                </a>
+              </>
+            )}
+          </span>
+        )}
       </nav>
       <main ref={main} className="bp-page" tabIndex={-1}>
         {children}

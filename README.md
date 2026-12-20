@@ -6,7 +6,7 @@ Simulated BACnet devices to test your BMS against. BACpack runs BACnet/IP device
 
 ![The Devices page with the sample building's four devices running](docs/images/devices-page.png)
 
-Current release: **`1.0.3`** (see [CHANGELOG.md](CHANGELOG.md)). [MIT licensed](LICENSE). Every device meets the B-BC profile. The About page lists each BIBB, and [PICS.md](PICS.md) is the conformance statement.
+Current release: **`1.1.0`** (see [CHANGELOG.md](CHANGELOG.md)). [MIT licensed](LICENSE). Every device meets the B-BC profile. The About page lists each BIBB, and [PICS.md](PICS.md) is the conformance statement.
 
 BACpack has no redundancy or high availability, so plan around that if you run it in a live building. Run it on a trusted network.
 
@@ -32,9 +32,11 @@ To build your own, use **New device** or **Import EDE** on the Devices page, or 
 - Objects: Analog, Binary and Multi-state Input/Output/Value, Schedule, Calendar, Notification Class, Trend Log, Network Port and File. Outputs and Values are commandable.
 - Services: Who-Is/I-Am, Who-Has/I-Have, ReadProperty(Multiple), WriteProperty(Multiple), COV, ReadRange, intrinsic alarming, Add/RemoveListElement, time synchronization, DeviceCommunicationControl, ReinitializeDevice, backup and restore, BBMD and foreign devices.
 - Live edits: add, delete or change objects on a running device. Commanded values, alarm state and COV subscriptions survive.
+- Fault Injection: play timed alarm, fault and value steps on a point, on this device or through a proxy on the real controller ([guide](docs/guide/fault-injection.md)).
 - Driving values: simulators, and schedules that write objects on this or another device. A per-object **BACnet writable** switch locks Present_Value against wire writes.
 - Connectors (optional): HTTP pull connectors, and BACnet connectors that read, write or proxy points on other devices.
 - Watching: live values and priority arrays, traffic and log views, trend charts, and a BACnet client tab.
+- Update check: the nav and the About page say when a newer release is out. BACpack asks GitHub once a day. Turn it off on the About page.
 - Config as files: export and import all devices and connectors as JSON, or one device's objects as a CSV point list. Passwords, tokens and header values are never in the file. A connector's URL is, as typed, so keep credentials in its auth fields or headers.
 
 [How BACpack compares](docs/comparison.md) with other BACnet device simulators.

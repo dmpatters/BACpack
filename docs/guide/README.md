@@ -6,6 +6,7 @@ BACpack runs simulated BACnet devices. It has no redundancy or high availability
 - [A tour of the web UI](web-ui-tour.md)
 - [The sample building](sample-building.md): what is in it, its ports and firewall.
 - [Sharing the BACnet port](sharing-the-bacnet-port.md): when your BACnet tool and BACpack both want UDP 47808.
+- [Fault Injection](fault-injection.md): play alarm and fault steps on a point.
 - [Importing an EDE file](importing-an-ede-file.md)
 - [Cloning a live controller](cloning-a-live-controller.md)
 - [Upgrading](upgrading.md): what is kept and what a downgrade does.

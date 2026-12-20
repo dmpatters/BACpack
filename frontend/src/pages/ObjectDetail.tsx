@@ -12,10 +12,11 @@ import NotificationClassTab from "../components/object-tabs/NotificationClassTab
 import ScheduleTab from "../components/object-tabs/ScheduleTab";
 import DatesTab from "../components/object-tabs/DatesTab";
 import SimulationTab from "../components/object-tabs/SimulationTab";
+import FaultInjectionTab from "../components/object-tabs/FaultInjectionTab";
 import { simFamily } from "../utils/simulation";
-import { isAlarmingCapable, isCommandable } from "../utils/objectTypes";
+import { isAlarmingCapable } from "../utils/objectTypes";
 import PageHeader from "../components/PageHeader";
-import PriorityColumn from "../components/PriorityColumn";
+import { ObjectPageContext } from "../components/ObjectPageContext";
 import LiveReadout from "../components/LiveReadout";
 import { unitShort } from "../utils/units";
 import { Loading } from "../components/AsyncState";
@@ -98,37 +99,43 @@ export default function ObjectDetail({
     schedule: () => <ScheduleTab deviceId={device.id} obj={obj} />,
     dates: () => <DatesTab deviceId={device.id} obj={obj} />,
     simulation: () => <SimulationTab deviceId={device.id} obj={obj} objects={objects} />,
+    "fault-injection": () => <FaultInjectionTab deviceId={device.id} obj={obj} />,
   };
 
   return (
-    <div className={isCommandable(obj.object_type) ? "bp-object bp-object--prio" : "bp-object"}>
-      <div className="bp-object__head">
-        <PageHeader
-          title={obj.name}
-          meta={`${obj.object_type}:${obj.instance_number}`}
-          sub={`Object on ${device.name}`}
-        />
-        {obj.object_type !== "notification-class" && (
-          <LiveReadout deviceId={device.id} obj={obj} unitLabel={unitShort(obj.units)} />
-        )}
-      </div>
-      {isCommandable(obj.object_type) && <PriorityColumn deviceId={device.id} obj={obj} />}
-      <div className="bp-object__tabs">
-        {/* Replace, keeping the state: Back from the overlay must close it, not step through tabs. */}
-        <Tabs tabs={tabs} active={tab} basePath={basePath} label="Object sections" replace state={state} />
+    <div className="bp-object">
+      <PageHeader
+        title={obj.name}
+        meta={`${obj.object_type}:${obj.instance_number}`}
+        sub={`Object on ${device.name}`}
+      />
+      {obj.object_type !== "notification-class" && (
+        <LiveReadout deviceId={device.id} obj={obj} unitLabel={unitShort(obj.units)} />
+      )}
+      {/* Replace, keeping the state: Back from the overlay must close it, not step through tabs. */}
+      <Tabs
+        tabs={tabs}
+        active={tab}
+        basePath={basePath}
+        label="Object sections"
+        replace
+        state={state}
+        className={tabs.some((t) => t.slug === tab) ? "bp-tabs--beside-aside" : undefined}
+      />
+      <ObjectPageContext.Provider value={{ deviceId: device.id, obj, basePath, tab, tabs }}>
         {/* Always mounted, so unsaved edits in an opened tab survive a mistyped tab URL. */}
         <TabPanels key={obj.id} active={tab} panels={tabs.map((t) => ({ key: t.slug, render: panels[t.slug] }))} />
-        {!tabs.some((t) => t.slug === tab) && (
-          <EmptyState
-            level={2}
-            title={`No "${tab}" tab`}
+      </ObjectPageContext.Provider>
+      {!tabs.some((t) => t.slug === tab) && (
+        <EmptyState
+          level={2}
+          title={`No "${tab}" tab`}
 
-            backTo={basePath}
-            backLabel={`Back to ${obj.name}`}
-            replace
-          />
-        )}
-      </div>
+          backTo={basePath}
+          backLabel={`Back to ${obj.name}`}
+          replace
+        />
+      )}
     </div>
   );
 }
@@ -142,6 +149,9 @@ function objectTabs(objectType: string): TabDef[] {
   if (objectType === "notification-class") tabs.push({ slug: "recipients", label: "Recipients" });
   if (objectType === "schedule") tabs.push({ slug: "schedule", label: "Schedule" });
   if (objectType === "calendar") tabs.push({ slug: "dates", label: "Dates" });
-  if (simFamily(objectType)) tabs.push({ slug: "simulation", label: "Simulation" });
+  if (simFamily(objectType)) {
+    tabs.push({ slug: "simulation", label: "Simulation" });
+    tabs.push({ slug: "fault-injection", label: "Fault Injection" });
+  }
   return tabs;
 }

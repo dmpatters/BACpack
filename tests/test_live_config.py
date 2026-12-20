@@ -56,6 +56,12 @@ def test_diff_finds_each_kind_of_change():
     assert diff.adopted == [5]
 
 
+def test_a_changed_fault_sequence_alone_needs_nothing_rebuilt():
+    sequence = {"steps": [{"state": "normal", "seconds": 5}]}
+    diff = diff_rows({1: _row(fault_sequence=None)}, {1: _row(fault_sequence=sequence)})
+    assert diff.rebuilt == {} and diff.adopted == [1]
+
+
 # --- ObjectReloader against a real DB ---------------------------------------
 
 async def _running(session_factory, *objects):

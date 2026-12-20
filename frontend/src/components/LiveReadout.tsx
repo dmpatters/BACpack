@@ -83,11 +83,16 @@ export default function LiveReadout({
               </span>
             </div>
           )}
-          {data.reliability && data.reliability !== "no-fault-detected" && (
+          {/* Shown even with no fault, so the row keeps its boxes as a fault comes and goes. */}
+          {data.reliability && (
             <div className={item}>
               <span className="bp-readout__label">Reliability</span>
               <span>
-                <StatusPill tone="danger">{data.reliability}</StatusPill>
+                {data.reliability === "no-fault-detected" ? (
+                  <StatusPill plain>{data.reliability}</StatusPill>
+                ) : (
+                  <StatusPill tone="danger">{data.reliability}</StatusPill>
+                )}
               </span>
             </div>
           )}

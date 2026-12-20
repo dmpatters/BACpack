@@ -82,6 +82,27 @@ describe("LiveReadout", () => {
     expect(await screen.findByText("none")).toHaveClass("bp-pill");
   });
 
+  it("keeps the Reliability box with no fault, plain, and red in a fault", async () => {
+    vi.mocked(liveApi.object).mockResolvedValue(LIVE);
+    const { unmount } = renderReadout(makeObj(), "");
+    const ok = await screen.findByText("no-fault-detected");
+    expect(ok).toHaveClass("bp-pill");
+    expect(ok).not.toHaveClass("bp-pill--danger");
+    expect(screen.getByText("Reliability")).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(liveApi.object).mockResolvedValue({ ...LIVE, reliability: "under-range" });
+    renderReadout(makeObj(), "");
+    expect(await screen.findByText("under-range")).toHaveClass("bp-pill--danger");
+  });
+
+  it("leaves out the Reliability box when the object reports none", async () => {
+    vi.mocked(liveApi.object).mockResolvedValue({ ...LIVE, reliability: null });
+    renderReadout(makeObj(), "");
+    await screen.findByText("72.5");
+    expect(screen.queryByText("Reliability")).not.toBeInTheDocument();
+  });
+
   it("marks old values stale with their age after a failed poll", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(liveApi.object).mockResolvedValueOnce(LIVE).mockRejectedValue(new ApiError("didn't answer in time", 504));

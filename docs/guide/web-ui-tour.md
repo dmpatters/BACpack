@@ -23,7 +23,7 @@ Object edits apply to a running device. **Restart serving** is needed only after
 
 ## An object's page
 
-The tabs are **General**, **Trending** (interval or COV, kept as a native Trend_Log, CSV export) and, where they apply, **Alarming**, **Recipients** (notification classes), **Schedule**, **Dates** (calendars) and **Simulation**.
+The tabs are **General**, **Trending** (interval or COV, kept as a native Trend_Log, CSV export) and, where they apply, **Alarming**, **Recipients** (notification classes), **Schedule**, **Dates** (calendars), **Simulation** and **Fault Injection** (steps that make the point alarm or fault: [guide](fault-injection.md)).
 
 ![An analog input's Alarming tab, the point in high-limit alarm](../images/object-alarming.png)
 
@@ -59,7 +59,7 @@ The page downloads the public certificate. **Regenerate** makes a new one, for e
 
 ## About
 
-`/about` shows the version and supported BACnet services and object types. **Download diagnostics** makes a zip for a bug report. Names, addresses and URLs are replaced unless you tick **Use real values**.
+`/about` shows the version, the latest release and supported BACnet services and object types. Untick **Check for new releases** to stop BACpack asking GitHub once a day. **Download diagnostics** makes a zip for a bug report. Names, addresses and URLs are replaced unless you tick **Use real values**.
 
 ## API Docs
 

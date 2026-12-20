@@ -79,18 +79,35 @@ def clear_mirror(obj) -> None:
     set_reliability(obj, "no-fault-detected")
 
 
-def set_reliability(obj, name: str) -> None:
+def set_reliability(obj, name: str, *, add_property: bool = True) -> None:
     """Reliability by its kebab-case name; Status_Flags' FAULT follows it
     (bacpypes3 derives it). Only set when it changes, so its monitors don't
-    fire every poll."""
+    fire every poll. With `add_property` false, no-fault-detected on an object
+    with no Reliability leaves it without one."""
+    current = getattr(obj, "reliability", None)
+    if not add_property and name == "no-fault-detected" and current is None:
+        return
     reliability = Reliability(name)
-    if getattr(obj, "reliability", None) != reliability:
+    if current != reliability:
         obj.reliability = reliability
 
 
-def forward_error(exc: ClientError) -> ExecutionError:
+class NotSentError(ExecutionError):
+    """A forward that never reached the wire (no binding, or held back after
+    the remote failed to answer): unlike a timeout of the write itself, the
+    remote can't have taken it."""
+
+
+def forward_error(exc: ClientError, *, sent: bool = True) -> ExecutionError:
     """The BACnet Error a client gets when its write couldn't be passed on
     (the table in the design doc)."""
+    error = _forward_error(exc)
+    if sent:
+        return error
+    return NotSentError(errorClass=error.errorClass, errorCode=error.errorCode)
+
+
+def _forward_error(exc: ClientError) -> ExecutionError:
     if exc.reply == "error" and exc.error_class and exc.error_code:
         return ExecutionError(errorClass=exc.error_class, errorCode=exc.error_code)
     if exc.reply in ("reject", "abort"):

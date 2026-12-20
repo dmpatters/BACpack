@@ -14,13 +14,15 @@ from ...config_io import (
     export_config,
     NewObjectIds,
     ParsedConfig,
+    running_sequences,
     object_plan_digest,
     parse_config_document,
     plan_digest as config_plan_digest,
+    prepare_sequences,
     sync_config,
     sync_objects_for_device,
 )
-from ... import object_config
+from ... import fault_sequence_state, object_config
 from ...config_schemas import ConfigImportError
 from ...csv_io import (
     CsvImportError,
@@ -280,6 +282,10 @@ def _apply_rows(
 
     # The ids the inserts will get, so a defaulted Trend Log instance is
     # compared now; the apply checks again after its flush.
+    try:
+        rows = prepare_sequences(rows, {})
+    except ConfigImportError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     new_ids = NewObjectIds(session)
     check_device_or_409(session, device_id, added=tuple({**row, "id": new_ids.take()} for row in rows))
     plan = {"created": [_label(row) for row in rows], "updated": [], "deleted": []}
@@ -301,13 +307,23 @@ def _apply_rows(
 
 
 @router.get("/config/export")
-def export_config_route(session: Session = Depends(get_session)):
+def export_config_route(include_running: bool = False, session: Session = Depends(get_session)):
+    """`include_running` adds a `running_sequences` list of the fault
+    sequences playing now, for an import that agrees to start them."""
     devices = session.scalars(select(Device).order_by(Device.id)).all()
     connectors = session.scalars(select(Connector)).all()
     # init_db guarantees the row, so an export never writes.
     settings = session.get(ServerSettings, 1)
     return Response(
-        content=json.dumps(export_config(devices, connectors=connectors, settings=settings), indent=2),
+        content=json.dumps(
+            export_config(
+                devices,
+                connectors=connectors,
+                settings=settings,
+                running=running_sequences(devices) if include_running else None,
+            ),
+            indent=2,
+        ),
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="bacpack-config.json"'},
     )
@@ -341,12 +357,20 @@ def _check_plan_digest(plan: dict, expected: str | None) -> None:
         raise HTTPException(status_code=409, detail=_PLAN_CHANGED)
 
 
-def _sync_config_or_409(session: Session, parsed: ParsedConfig, *, dry_run: bool) -> dict:
+def _sync_config_or_409(
+    session: Session, parsed: ParsedConfig, *, dry_run: bool, start_sequences: bool = False
+) -> dict:
     """sync_config, with its refusals as 409s. Blocking: called from a
     worker thread."""
     try:
         return sync_config(
-            session, parsed.devices, dry_run=dry_run, connectors=parsed.connectors, settings=parsed.settings
+            session,
+            parsed.devices,
+            dry_run=dry_run,
+            connectors=parsed.connectors,
+            settings=parsed.settings,
+            running=parsed.running,
+            start_sequences=start_sequences,
         )
     except ConfigImportError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -365,12 +389,27 @@ def _objects_the_plan_deletes(session: Session, plan: dict) -> list[int]:
     return ids
 
 
-def _apply_config(session: Session, session_factory, parsed, plan: dict, expected_digest: str | None) -> dict:
+def _cleanups_owed(session: Session, plan: dict) -> int:
+    """How many objects the plan deletes still owe a controller cleanup: the
+    delete drops it. Blocking: called from a worker thread."""
+    objects = (session.get(BacnetObject, object_id) for object_id in _objects_the_plan_deletes(session, plan))
+    return sum(
+        1 for obj in objects
+        if obj is not None and fault_sequence_state.status_view(obj.runtime)["cleanup_pending"]
+    )
+
+
+def _apply_config(
+    session: Session, session_factory, parsed, plan: dict, expected_digest: str | None, start_sequences: bool
+) -> dict:
     # Before the lock, as a delete: the plan has passed every refusal but
     # the digest recheck, and that fails only on a config changed meanwhile.
     delete_trend_samples_before_locking(session_factory, _objects_the_plan_deletes(session, plan))
     lock_both_files(session)
-    result = _sync_config_or_409(session, parsed, dry_run=False)
+    # The plan's session may hold rows read before the lock: a run flag another
+    # request set since must not be overwritten from a stale copy.
+    session.expire_all()
+    result = _sync_config_or_409(session, parsed, dry_run=False, start_sequences=start_sequences)
     try:
         _check_plan_digest(result, expected_digest)
     except HTTPException:
@@ -386,6 +425,7 @@ async def import_config_route(
     file: UploadFile,
     dry_run: bool = True,
     plan_digest: str | None = None,
+    start_sequences: bool | None = None,
     session: Session = Depends(get_session),
     session_factory=Depends(get_session_factory),
     engine: EngineManager = Depends(get_engine),
@@ -396,7 +436,11 @@ async def import_config_route(
     objects not in the file, and with the preview's `plan_digest` is refused
     (409) if the plan has changed since. The file's connectors are created or
     updated by name (connectors not in the file are left alone, and stored
-    credentials kept); a `settings` key sets the retention settings."""
+    credentials kept); a `settings` key sets the retention settings.
+
+    Every fault sequence the import writes ends stopped, unless
+    `start_sequences` is true and the file's `running_sequences` list names
+    it. The preview's `sequences_in_file` counts what that would start."""
     # Async to await device stops; the blocking work runs in worker threads,
     # and the session is only used by one thread at a time.
     content = await asyncio.to_thread(read_upload, file)
@@ -404,13 +448,17 @@ async def import_config_route(
 
     plan = await asyncio.to_thread(_sync_config_or_409, session, parsed, dry_run=True)
     if dry_run:
-        return {"dry_run": True, **plan, "plan_digest": config_plan_digest(plan)}
+        # Outside the digest: it can change without the plan changing.
+        owed = await asyncio.to_thread(_cleanups_owed, session, plan)
+        return {"dry_run": True, **plan, "cleanups_owed": owed, "plan_digest": config_plan_digest(plan)}
 
     _check_plan_digest(plan, plan_digest)
     for deleted_id in plan["devices_deleted"]:
         if engine.is_running(deleted_id):
             await engine.stop(deleted_id)
-    result = await asyncio.to_thread(_apply_config, session, session_factory, parsed, plan, plan_digest)
+    result = await asyncio.to_thread(
+        _apply_config, session, session_factory, parsed, plan, plan_digest, bool(start_sequences)
+    )
     if result.get("settings_changed"):
         pruner.kick()
     return {"dry_run": False, **result}

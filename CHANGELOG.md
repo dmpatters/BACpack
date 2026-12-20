@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0
+
+- Fault Injection: a point's new Fault Injection tab plays a list of steps (normal, high or low alarm, alarm, fault, or an exact value), each for a set time, with Start, Stop, Loop, a start offset and Remove sequence. A playing sequence pauses the point's simulator and feeds. The tab warns when the point doesn't fit the steps and when a higher priority holds a value, and says a stopped device plays once it runs.
+- Fault Injection on a proxy point either stays local or sends each step to the real controller, with a warning naming the controller and point. A refused write and a cleanup still owed are shown.
+- Fault Injection on selected objects applies one sequence to many points, with a start stagger (even or random).
+- Deleting a device, or a sync or config import that deletes objects, warns when a sequence on one of them still owes a controller cleanup.
+- Objects list: each flag has its own column under a W, T, A, O, S or F header, and the new F flag marks a point with a fault sequence.
+- The JSON config export can record the sequences playing now, and the import asks before starting them. A CSV import, a BACnet restore and an import with that box unticked leave sequences stopped.
+- Update check: BACpack asks GitHub once a day for the latest release. When a newer one is out, the nav shows "update available" beside the version, linked to the release notes, the About page shows it on its Latest row, and the log gets one line. A Check for new releases box on the About page turns it off. GitHub sees the server's IP address and version.
+- Layout: every page uses a main column plus a 300px right column for its status or summary card, in place of the narrow 680px form column. On a point's page the right column holds the tab's own card or a This object card, then the priority array. Card titles sit in the card border.
+- Binary and Multi-state Outputs can alarm on command failure, using a new Feedback_Value property, and have an Alarming tab.
+- Security: the certificate bundle moves to certifi 2026.11.20. The earlier one still trusted emSign root certificates whose intermediate keys were compromised, so an HTTP connector with Verify TLS certificate on could accept a forged server certificate.
+- Third-party notices: the notices script refuses to run under a Python other than the one the Windows bundle ships, whose licence it records, and keeps a fixed version for a Swagger UI package its lockfile lacks instead of npm's latest. A test checks the notices name the bundle's Python.
+- Dependencies: fastapi 0.168.3, starlette 1.11.2, uvicorn 0.58.0, httpx 0.29.0, sqlalchemy 2.1.10, cryptography 51.0.1, pydantic 2.14.4 and patch releases of the rest. The Windows bundle moves to Python 3.14.11.
+- Tests: the check that keeps every UDP test on one worker no longer reads pytest-xdist's node ids, so the test extras no longer hold pytest and pytest-xdist below their latest releases.
+- Tests: the event-loop stall check allows 1 s instead of 0.6 s, so a CI runner's brief VM pause no longer fails it. A config save on the loop, which stalls it about 2 s, still fails.
+
 ## 1.0.3
 
 - Logs: while log or traffic rows keep failing to save with the same error, the error is reported once. Before, a flush landing between two failed batches reported it again, adding repeat lines to the console and `history-writer-errors.log`.

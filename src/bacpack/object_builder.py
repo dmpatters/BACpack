@@ -27,6 +27,7 @@ from .models import (
     ALARMABLE_TYPES,
     ANALOG_TYPES,
     BINARY_TYPES,
+    COMMAND_FAILURE_TYPES,
     COMMANDABLE_TYPES,
     DEFAULT_ACTIVE_TEXT,
     DEFAULT_INACTIVE_TEXT,
@@ -45,6 +46,7 @@ from .objects.binary import (
     GatedBinaryInputObject,
     GatedBinaryInputObjectIR,
     ValidatedBinaryOutputObject,
+    ValidatedBinaryOutputObjectIR,
     ValidatedBinaryValueObjectCmd,
     ValidatedBinaryValueObjectCmdIR,
 )
@@ -55,6 +57,7 @@ from .objects.multistate import (
     GatedMultiStateInputObject,
     GatedMultiStateInputObjectIR,
     ValidatedMultiStateOutputObject,
+    ValidatedMultiStateOutputObjectIR,
     ValidatedMultiStateValueObject,
     ValidatedMultiStateValueObjectIR,
 )
@@ -93,16 +96,16 @@ OBJECT_CLASSES = {
     "notification-class": LocalNotificationClassObject,
 }
 
-# Intrinsic-reporting variants, used when alarming_enabled. No
-# binary-output/multi-state-output: their alarm type is Command Failure, which
-# bacpypes3 never implemented.
+# Intrinsic-reporting variants, used when alarming_enabled.
 OBJECT_CLASSES_IR = {
     "analog-input": GatedAnalogInputObjectIR,
     "analog-output": WriteLockedAnalogOutputObjectIR,
     "analog-value": WriteLockedAnalogValueObjectCmdIR,
     "binary-input": GatedBinaryInputObjectIR,
+    "binary-output": ValidatedBinaryOutputObjectIR,
     "binary-value": ValidatedBinaryValueObjectCmdIR,
     "multi-state-input": GatedMultiStateInputObjectIR,
+    "multi-state-output": ValidatedMultiStateOutputObjectIR,
     "multi-state-value": ValidatedMultiStateValueObjectIR,
 }
 
@@ -190,6 +193,8 @@ def _add_alarm_kwargs(kwargs: dict, obj: BacnetObject) -> None:
             limitEnable=obj.alarm_limit_enable
             or [obj.alarm_low_limit is not None, obj.alarm_high_limit is not None],
         )
+    elif obj.object_type in COMMAND_FAILURE_TYPES:
+        pass  # Feedback_Value is set once Present_Value is known (build_bacnet_object)
     elif obj.object_type in BINARY_TYPES:
         kwargs["alarmValue"] = obj.alarm_value
     elif obj.object_type in MULTISTATE_TYPES:
@@ -286,8 +291,10 @@ def build_bacnet_object(obj: BacnetObject, *, config_session_factory=None):
     """
     object_class = _object_class_for(obj)
 
-    # Again here so a row edited straight in SQLite fails clearly.
-    object_config.check_object(object_config.row_from_object(obj))
+    # Again here so a row edited straight in SQLite fails clearly. A saved
+    # fault sequence is left out: a malformed one must not stop the device
+    # starting, and the runner logs and skips it.
+    object_config.check_object({**object_config.row_from_object(obj), "fault_sequence": None})
 
     kwargs = dict(
         objectIdentifier=(obj.object_type, obj.instance_number),
@@ -312,6 +319,10 @@ def build_bacnet_object(obj: BacnetObject, *, config_session_factory=None):
     if obj.relinquish_default is not None and obj.object_type in COMMANDABLE_TYPES:
         kwargs["relinquishDefault"] = relinquish_default_for(obj.object_type, obj.relinquish_default)
         kwargs["presentValue"] = kwargs["relinquishDefault"]
+
+    if obj.object_type in COMMAND_FAILURE_TYPES and obj.alarming_enabled:
+        # A working actuator: feedback equals the command from the start.
+        kwargs["feedbackValue"] = kwargs["presentValue"]  # pyright: ignore[reportArgumentType]  # kwargs is typed by its first literals
 
     built = object_class(**kwargs)
     if obj.object_type in ALARMABLE_TYPES and obj.alarming_enabled:
@@ -342,7 +353,11 @@ def build_application(
     # Trend logs are only built with a trend_session_factory, so only then
     # do their names (and their notification classes) count.
     rows = [
-        {**object_config.row_from_object(obj), "trended": bool(obj.trended and trend_session_factory is not None)}
+        {
+            **object_config.row_from_object(obj),
+            "trended": bool(obj.trended and trend_session_factory is not None),
+            "fault_sequence": None,  # see build_bacnet_object
+        }
         for obj in objects
     ]
     problem = object_config.check_device(device.name, rows)

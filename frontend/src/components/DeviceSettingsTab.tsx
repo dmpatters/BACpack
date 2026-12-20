@@ -4,7 +4,9 @@ import { devicesApi, engineApi } from "../api/endpoints";
 import LiveApplyBanners from "./LiveApplyBanners";
 import { changedFields } from "../utils/objectForm";
 import Button from "./Button";
-import { Field, Fieldset, Form, FormActions, FormGrid, SettingsColumn } from "./Form";
+import { Field, Fieldset, Form, FormActions, FormGrid } from "./Form";
+import Card from "./Card";
+import WithAside from "./WithAside";
 import { ActionStatus, Loading } from "./AsyncState";
 import { differs, useDraft, useUnsavedChanges } from "./UnsavedChanges";
 
@@ -93,7 +95,22 @@ export default function DeviceSettingsTab({ deviceId }: { deviceId: number }) {
     <>
       <LiveApplyBanners status={status} />
 
-      <SettingsColumn>
+      <WithAside
+        aside={
+          <Card title="This device">
+            <dl className="bp-facts">
+              <dt>Instance</dt>
+              <dd>{device.id}</dd>
+              <dt>Bind address</dt>
+              <dd>{device.bind_address ?? "Server default"}</dd>
+              <dt>State</dt>
+              <dd>{status ? status.process_status.replace(/^./, (c) => c.toUpperCase()) : "Unknown"}</dd>
+              <dt>Objects</dt>
+              <dd>{device.object_count}</dd>
+            </dl>
+          </Card>
+        }
+      >
       <Form
         onSubmit={(e) => {
           e.preventDefault();
@@ -200,7 +217,7 @@ export default function DeviceSettingsTab({ deviceId }: { deviceId: number }) {
         />
         <ActionStatus action={restart} failed="Couldn't restart" done="Restarted." />
       </Form>
-      </SettingsColumn>
+      </WithAside>
     </>
   );
 }

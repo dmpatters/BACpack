@@ -4,7 +4,7 @@ import { authApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import Button from "../components/Button";
 import Callout from "../components/Callout";
-import { CheckField, Field, Form, FormActions, Segmented, SettingsColumn, useFieldProblem } from "../components/Form";
+import { CheckField, Field, Form, FormActions, Segmented, NarrowColumn, useFieldProblem } from "../components/Form";
 import { errorMessage } from "../components/Banner";
 import { MIN_PASSWORD_LENGTH } from "../utils/password";
 import { AUTH_STATE_KEY } from "../utils/useAuthState";
@@ -50,7 +50,7 @@ export default function Setup() {
 
   return (
     <main className="bp-page">
-      <SettingsColumn>
+      <NarrowColumn>
       <h1 className="bp-page-header__title">Set up BACpack</h1>
       <p>Choose how the web UI is protected.</p>
       <Segmented
@@ -113,7 +113,7 @@ export default function Setup() {
         </Form>
       )}
       {failed !== null && <Callout tone="danger">{errorMessage(failed)}</Callout>}
-      </SettingsColumn>
+      </NarrowColumn>
     </main>
   );
 }

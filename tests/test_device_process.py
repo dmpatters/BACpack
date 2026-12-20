@@ -1157,3 +1157,106 @@ async def test_serve_device_lands_queued_saves_before_the_stopped_mark(session_f
 
     with session_factory() as session:
         assert session.get(Device, 1).runtime.process_status == "stopped"
+
+
+# --- Fault sequences ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_status, shuts_down", [("stopping", True), ("reinitializing", False)])
+async def test_a_clean_device_stop_runs_the_fault_runner_shutdown(session_factory, monkeypatch, exit_status, shuts_down):
+    import bacpack.bacnet_connectors as bacnet_connectors
+    import bacpack.device_process as device_process
+
+    monkeypatch.setattr(device_process, "STOP_CHECK_TICK_SECONDS", 0.01)
+    calls = []
+    runners = []
+    real_watch = device_process.DeviceWatch
+
+    class RecordingWatch(real_watch):
+        def __init__(self, *args, runners=(), **kwargs):
+            runners = tuple(runners)
+            seen.extend(runners)
+            super().__init__(*args, runners=runners, **kwargs)
+
+    seen = runners
+    monkeypatch.setattr(device_process, "DeviceWatch", RecordingWatch)
+
+    async def fake_shutdown(self, timeout):
+        calls.append(timeout)
+        self.stop()
+
+    monkeypatch.setattr(device_process.FaultSequenceRunner, "shutdown", fake_shutdown)
+
+    async def quiet_shutdown(self, timeout=bacnet_connectors.SHUTDOWN_RELINQUISH_SECONDS):
+        self.stop()
+
+    monkeypatch.setattr(bacnet_connectors.BacnetConnectorRunner, "shutdown", quiet_shutdown)
+    _running_device(session_factory)
+    task = asyncio.ensure_future(_serve_device(session_factory, 1))
+    await asyncio.sleep(0.05)
+    with session_factory() as session:
+        session.get(Device, 1).runtime.process_status = exit_status
+        session.commit()
+    await asyncio.wait_for(task, timeout=2.0)
+
+    assert any(isinstance(r, device_process.FaultSequenceRunner) for r in runners)
+    assert calls == ([bacnet_connectors.SHUTDOWN_RELINQUISH_SECONDS] if shuts_down else [])
+
+
+@pytest.mark.asyncio
+async def test_device_restart_resumes_a_running_sequence_from_step_1(session_factory, monkeypatch):
+    from bacpack import fault_sequence_runner, fault_sequence_state
+    import bacpack.device_process as device_process
+
+    monkeypatch.setattr(device_process, "STOP_CHECK_TICK_SECONDS", 0.01)
+    monkeypatch.setattr(fault_sequence_runner, "RUNNER_TICK_SECONDS", 0.05)
+    apps = []
+    real_build = device_process.build_application
+
+    def capture(*args, **kwargs):
+        apps.append(real_build(*args, **kwargs))
+        return apps[-1]
+
+    monkeypatch.setattr(device_process, "build_application", capture)
+    steps = {"steps": [{"state": "value", "value": 4.0, "seconds": 1}, {"state": "value", "value": 9.0, "seconds": 3600}]}
+    with session_factory() as session:
+        device = Device(id=1, name="D", bind_address="127.0.0.1/8")
+        obj = BacnetObject(
+            device=device, object_type="analog-value", instance_number=1, name="AV-1",
+            relinquish_default="0", fault_sequence=steps,
+        )
+        session.add(obj)
+        session.commit()
+        fault_sequence_state.start(obj)
+        session.commit()
+
+    def slot_10():
+        live = apps[-1].get_object_name("AV-1")
+        pv = live.priorityArray[9]
+        return None if pv.null is not None else pv.real
+
+    async def wait_for(expected, task, limit=5.0):
+        end = asyncio.get_running_loop().time() + limit
+        while asyncio.get_running_loop().time() < end:
+            if not task.done() and apps and slot_10() == expected:
+                return
+            await asyncio.sleep(0.02)
+        pytest.fail(f"slot 10 never held {expected}")
+
+    first = asyncio.ensure_future(_serve_device(session_factory, 1))
+    await wait_for(4.0, first)
+    await wait_for(9.0, first)
+    with session_factory() as session:
+        session.get(Device, 1).runtime.process_status = "stopping"
+        session.commit()
+    await asyncio.wait_for(first, timeout=5.0)
+    with session_factory() as session:
+        assert session.get(BacnetObject, 1).runtime.fault_sequence_run is True  # a clean stop leaves it running
+
+    second = asyncio.ensure_future(_serve_device(session_factory, 1))
+    await wait_for(4.0, second)  # back at step 1
+    with session_factory() as session:
+        session.get(Device, 1).runtime.process_status = "stopping"
+        session.commit()
+    await asyncio.wait_for(second, timeout=5.0)

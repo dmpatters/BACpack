@@ -6,10 +6,11 @@ import DeviceImportExportTab from "./DeviceImportExportTab";
 import { FileChangedError, PlanChangedError, objectsApi } from "../api/endpoints";
 import type { CsvImportPlan, EdeImportInfo } from "../api/types";
 import { expectNamedControls } from "../testing/controls";
-import { columnOf, inSettingsColumn } from "../testing/columns";
+import { columnOf } from "../testing/columns";
+import { inAside, inMain } from "../testing/layout";
 
 vi.mock("../api/endpoints", async (importOriginal) => ({
-  objectsApi: { previewCsv: vi.fn(), importCsv: vi.fn(), exportCsvUrl: () => "/x.csv" },
+  objectsApi: { previewCsv: vi.fn(), importCsv: vi.fn(), list: vi.fn(), exportCsvUrl: () => "/x.csv" },
   versionApi: { get: vi.fn().mockResolvedValue({ version: "0.39.0", service: false }) },
   PlanChangedError: class extends Error {},
   FileChangedError: (await importOriginal<typeof import("../api/endpoints")>()).FileChangedError,
@@ -66,22 +67,29 @@ describe("DeviceImportExportTab", () => {
   beforeEach(() => {
     vi.mocked(objectsApi.previewCsv).mockReset();
     vi.mocked(objectsApi.importCsv).mockReset();
+    vi.mocked(objectsApi.list).mockReset().mockResolvedValue([]);
   });
 
-  it("stacks Export, Import and the plan in one settings column", async () => {
+  it("puts Import and the plan in main and Export in the right-hand column", async () => {
     vi.mocked(objectsApi.previewCsv).mockResolvedValue({
       dry_run: true, mode: "merge", created: ["analog-value:1"], updated: [], deleted: [], skipped_columns: [], plan_digest: "abc",
     });
     const user = userEvent.setup();
     renderTab();
 
-    for (const name of ["Export", "Import"]) {
-      const panel = screen.getByRole("group", { name });
-      expect(inSettingsColumn(panel)).toBe(true);
-      expect(columnOf(panel)).toBeNull();
-    }
+    const importPanel = screen.getByRole("group", { name: "Import" });
+    expect(inMain(importPanel)).toBe(true);
+    expect(columnOf(importPanel)).toBeNull();
+    const exportCard = screen.getByRole("region", { name: "Export" });
+    expect(inAside(exportCard)).toBe(true);
+    expect(exportCard).toHaveTextContent("Download objects as CSV");
     await preview(user);
-    expect(inSettingsColumn(await screen.findByRole("group", { name: "Plan" }))).toBe(true);
+    expect(inMain(await screen.findByRole("group", { name: "Plan" }))).toBe(true);
+  });
+
+  it("CSV tab says sequences arrive stopped", () => {
+    renderTab();
+    expect(within(screen.getByRole("group", { name: "Import" })).getByText("Sequences in a CSV arrive stopped.")).toBeInTheDocument();
   });
 
   it("shows the import result inside the Import panel", async () => {
@@ -136,6 +144,45 @@ describe("DeviceImportExportTab", () => {
     expect(dialog).toHaveTextContent("deletes 1 object and its trend history");
     await user.click(within(dialog).getByRole("button", { name: "Import and delete" }));
     expect(await screen.findByText("Updated 1 object and deleted 1 object.")).toBeInTheDocument();
+  });
+
+  it("warns that a sync drops the owed cleanups of the objects it deletes", async () => {
+    const owing = (type: string, instance: number) => ({
+      object_type: type, instance_number: instance, fault_sequence_status: { cleanup_pending: true },
+    });
+    vi.mocked(objectsApi.list).mockResolvedValue([
+      owing("analog-value", 1), owing("analog-value", 2), owing("binary-value", 2),
+    ] as never);
+    vi.mocked(objectsApi.previewCsv).mockResolvedValue({
+      dry_run: true, mode: "sync", created: ["analog-output:2"], updated: ["analog-value:1"],
+      deleted: ["analog-value:2", "binary-value:2", "analog-value:3"], skipped_columns: [], plan_digest: "d",
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await preview(user, "sync");
+
+    const text = "Fault sequences on 2 objects still owe controller cleanups. Importing drops them";
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(text);
+  });
+
+  it("says nothing of cleanups when no deleted object owes one", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValue([
+      { object_type: "analog-value", instance_number: 1, fault_sequence_status: { cleanup_pending: true } },
+      { object_type: "analog-value", instance_number: 2, fault_sequence_status: null },
+    ] as never);
+    vi.mocked(objectsApi.previewCsv).mockResolvedValue({
+      dry_run: true, mode: "sync", created: [], updated: ["analog-value:1"], deleted: ["analog-value:2"], skipped_columns: [], plan_digest: "d",
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await preview(user, "sync");
+
+    await screen.findByText("Importing deletes 1 object.");
+    await act(async () => {});
+    expect(objectsApi.list).toHaveBeenCalledWith(599001);
+    expect(screen.queryByText(/cleanup/)).not.toBeInTheDocument();
   });
 
   it("imports a sync that deletes nothing without asking", async () => {

@@ -503,3 +503,25 @@ async def test_a_start_value_edit_on_a_running_input_keeps_the_live_value():
     app.get_object_name("AI-1").presentValue = 17.0
     new = await _swap(app, row, start_value="9")
     assert new.presentValue == 17.0
+
+
+async def test_live_swap_keeps_the_feedback_mismatch():
+    from bacpack.objects.command_failure import feedback_mode, set_feedback_mode
+
+    row = BacnetObject(
+        object_type="binary-output", instance_number=1, name="BO-1", alarming_enabled=True,
+        notification_class_instance=1,
+    )
+    app = _app(_nc(), row)
+    old = app.get_object_name("BO-1")
+    await asyncio.sleep(0)
+    set_feedback_mode(old, "mismatch")
+    await _settle()
+    assert old.eventState.attr == "offnormal"
+
+    new = await _swap(app, row, name="BO-1", description="edited")
+    await _settle()
+
+    assert feedback_mode(new) == "mismatch"
+    assert str(new.feedbackValue) != str(new.presentValue)
+    assert new.eventState.attr == "offnormal"

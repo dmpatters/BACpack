@@ -7,6 +7,7 @@ import {
   configApi,
   diagnosticsApi,
   edeApi,
+  faultSequenceApi,
   loginSettingsApi,
   objectsApi,
   sampleApi,
@@ -19,6 +20,68 @@ describe("diagnostics download", () => {
   it("names the mode in the query", () => {
     expect(diagnosticsApi.downloadUrl(false)).toBe("/api/diagnostics/download?real_values=false");
     expect(diagnosticsApi.downloadUrl(true)).toBe("/api/diagnostics/download?real_values=true");
+  });
+});
+
+function stubOk(body: unknown = {}) {
+  const fetchMock = vi.fn().mockImplementation(
+    async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("fault injection calls", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts and stops a sequence with a POST", async () => {
+    const fetchMock = stubOk({ id: 5 });
+    await faultSequenceApi.start(2, 5);
+    await faultSequenceApi.stop(2, 5);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/devices/2/objects/5/fault-sequence/start");
+    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/devices/2/objects/5/fault-sequence/stop");
+    expect(fetchMock.mock.calls[1][1].method).toBe("POST");
+  });
+
+  it("sends the stagger with a batch update", async () => {
+    const fetchMock = stubOk([]);
+    const patch = { fault_sequence: { steps: [] } };
+    await objectsApi.batchUpdate(2, [1, 2], patch, { staggerSeconds: 30, staggerMode: "random" });
+    const init = fetchMock.mock.calls[0][1];
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ object_ids: [1, 2], patch, stagger_s: 30, stagger_mode: "random" });
+  });
+
+  it("defaults the stagger mode to even and leaves a zero stagger out", async () => {
+    const fetchMock = stubOk([]);
+    await objectsApi.batchUpdate(2, [1], {}, { staggerSeconds: 10 });
+    await objectsApi.batchUpdate(2, [1], {}, { staggerSeconds: 0, staggerMode: "random" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      object_ids: [1],
+      patch: {},
+      stagger_s: 10,
+      stagger_mode: "even",
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ object_ids: [1], patch: {} });
+  });
+
+  it("asks for the running sequences in an export only when told", () => {
+    expect(configApi.exportUrl()).toBe("/api/config/export");
+    expect(configApi.exportUrl(false)).toBe("/api/config/export");
+    expect(configApi.exportUrl(true)).toBe("/api/config/export?include_running=true");
+  });
+
+  it("passes start_sequences to an import only when given", async () => {
+    const fetchMock = stubOk({});
+    const upload = new File(["{}"], "c.json");
+    await configApi.import(upload, false, "abc");
+    await configApi.import(upload, false, "abc", true);
+    await configApi.import(upload, false, "abc", false);
+    const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+    expect(urls[0]).toBe("/api/config/import?dry_run=false&plan_digest=abc");
+    expect(urls[1]).toBe("/api/config/import?dry_run=false&plan_digest=abc&start_sequences=true");
+    expect(urls[2]).toBe("/api/config/import?dry_run=false&plan_digest=abc&start_sequences=false");
   });
 });
 

@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import DeviceSettingsTab from "./DeviceSettingsTab";
 import { expectNamedControls } from "../testing/controls";
-import { columnOf, inSettingsColumn } from "../testing/columns";
+import { columnOf } from "../testing/columns";
+import { inAside, inMain } from "../testing/layout";
 import { devicesApi, engineApi } from "../api/endpoints";
 import type { DeviceProcessStatus, DeviceSummary } from "../api/types";
 
@@ -53,15 +54,27 @@ describe("DeviceSettingsTab", () => {
     expect(screen.getByLabelText(/vendor name/i)).toBeInTheDocument();
   });
 
-  it("stacks Identity, Vendor and BACnet password in the settings column, with one Save under all", async () => {
+  it("stacks Identity, Vendor and BACnet password in main, with one Save under all", async () => {
     renderTab();
 
     const identity = await screen.findByRole("group", { name: "Identity" });
     for (const panel of [identity, screen.getByRole("group", { name: "Vendor" }), screen.getByRole("group", { name: "BACnet password" })]) {
-      expect(inSettingsColumn(panel)).toBe(true);
+      expect(inMain(panel)).toBe(true);
       expect(columnOf(panel)).toBeNull();
     }
-    expect(inSettingsColumn(screen.getByRole("button", { name: /^save$/i }))).toBe(true);
+    expect(inMain(screen.getByRole("button", { name: /^save$/i }))).toBe(true);
+  });
+
+
+  it("shows what the device is in a right-hand card, after the form", async () => {
+    renderTab();
+    const card = await screen.findByRole("region", { name: "This device" });
+    expect(inAside(card)).toBe(true);
+    expect(inAside(screen.getByRole("group", { name: "Identity" }))).toBe(false);
+    expect(card).toHaveTextContent("599002");
+    expect(card).toHaveTextContent("192.168.1.141/24");
+    expect(card).toHaveTextContent("Running");
+    expect(card).toHaveTextContent("54");
   });
 
   it("shows and saves the device location", async () => {

@@ -18,6 +18,11 @@ _PLAIN_ON_PURPOSE = {
     ("api_keys", "key_hash"),
 }
 
+# Names that match the pattern but hold no secret, each with what it is.
+_NOT_A_SECRET = {
+    ("object_runtime", "fault_sequence_start_token"): "a counter that tells one start of a sequence from the next",
+}
+
 
 def _secret_columns():
     for table in Base.metadata.tables.values():
@@ -33,6 +38,8 @@ def test_secret_shaped_columns_are_encrypted_or_a_known_hash():
         if (table, column.name) in _PLAIN_ON_PURPOSE:
             assert column.name.endswith("_hash"), (table, column.name)
             continue
+        if (table, column.name) in _NOT_A_SECRET:
+            continue
         assert isinstance(column.type, (EncryptedText, EncryptedHeaders)), (table, column.name)
     assert found >= 8
 
@@ -40,3 +47,4 @@ def test_secret_shaped_columns_are_encrypted_or_a_known_hash():
 def test_every_plain_exemption_is_a_real_column():
     columns = {(table, column.name) for table, column in _secret_columns()}
     assert _PLAIN_ON_PURPOSE <= columns
+    assert set(_NOT_A_SECRET) <= columns

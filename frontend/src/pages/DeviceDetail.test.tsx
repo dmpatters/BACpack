@@ -4,12 +4,13 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeviceDetail from "./DeviceDetail";
-import { devicesApi, engineApi } from "../api/endpoints";
+import { devicesApi, engineApi, objectsApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
 
 vi.mock("../api/endpoints", () => ({
   devicesApi: { get: vi.fn(), remove: vi.fn() },
   engineApi: { status: vi.fn(), start: vi.fn(), stop: vi.fn() },
+  objectsApi: { list: vi.fn() },
 }));
 vi.mock("../components/DeviceObjectsTab", () => ({ default: () => <p>objects panel</p> }));
 vi.mock("../components/DeviceProcessTab", () => ({ default: () => <p>process panel</p> }));
@@ -39,6 +40,36 @@ describe("DeviceDetail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(engineApi.status).mockResolvedValue([] as never);
+    vi.mocked(objectsApi.list).mockResolvedValue([] as never);
+  });
+
+  it("warns that deleting the device drops the owed cleanups of its objects", async () => {
+    const user = userEvent.setup();
+    vi.mocked(devicesApi.get).mockResolvedValue({ ...DEVICE, object_count: 3 } as never);
+    vi.mocked(objectsApi.list).mockResolvedValue([
+      { object_type: "analog-value", instance_number: 1, fault_sequence_status: { cleanup_pending: true } },
+      { object_type: "analog-value", instance_number: 2, fault_sequence_status: { cleanup_pending: false } },
+      { object_type: "analog-value", instance_number: 3, fault_sequence_status: null },
+    ] as never);
+    renderAt("/devices/599002");
+    await user.click(await screen.findByRole("button", { name: "Delete device" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Delete device 599002?" });
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent(
+        "A fault sequence on 1 object still owes a controller cleanup. Deleting drops it, and that controller stays held at the sequence's value."
+      )
+    );
+    expect(objectsApi.list).toHaveBeenCalledWith(599002);
+  });
+
+  it("says nothing of cleanups when no object owes one", async () => {
+    const user = userEvent.setup();
+    vi.mocked(devicesApi.get).mockResolvedValue(DEVICE as never);
+    renderAt("/devices/599002");
+    await user.click(await screen.findByRole("button", { name: "Delete device" }));
+    await waitFor(() => expect(objectsApi.list).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/cleanup/);
   });
 
   it("says the device wasn't found on a 404", async () => {

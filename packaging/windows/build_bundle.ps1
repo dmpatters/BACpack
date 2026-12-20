@@ -12,8 +12,8 @@ for the Python it runs under, so another version's would not load in the bundle.
 param([string]$OutDir, [string]$Python)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$PyVersion = '3.14.10'
-$PyZipSha256 = '90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159'
+$PyVersion = '3.14.11'
+$PyZipSha256 = '52B9775FE08EB7344068FB2EA161482CD78FDCCBBE921603271CD60AAAEC5964'
 $WinswUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe'
 $WinswSha256 = '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA'
 # A build tool only (it rewrites the copies' version resources); not shipped.

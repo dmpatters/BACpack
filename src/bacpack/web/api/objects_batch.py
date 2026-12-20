@@ -2,11 +2,13 @@
 .../objects/batch isn't captured by .../objects/{object_id}."""
 from __future__ import annotations
 
+import random
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ... import object_config
+from ... import fault_sequence, fault_sequence_state, object_config
 from ...objects.schedule_config import normalize_write_targets
 from ...db import lock_both_files
 from ..deps import get_session, get_session_factory
@@ -22,12 +24,39 @@ from ...trending import (
 from ._object_validation import (
     check_device_or_409,
     check_object_or_400,
+    normalized_fault_sequence,
     normalized_simulation,
     refuse_delete_of_referenced,
 )
 from ._serializers import objects_response
 
 router = APIRouter()
+
+# A module attribute so a test can seed the random stagger.
+_random = random.Random()
+
+
+def _staggered(sequence, index: int, body: ObjectBatchPatch, name: str):
+    """The patch's sequence for object number `index`: its start offset moved
+    by the stagger. A malformed sequence is left for check_object to refuse."""
+    if not isinstance(sequence, dict) or body.stagger_s == 0:
+        return sequence
+    try:
+        fault_sequence.check_shape(sequence)
+    except ValueError:
+        return sequence
+    sequence = fault_sequence.normalize(sequence)
+    shift = index * body.stagger_s if body.stagger_mode == "even" else _random.randint(0, body.stagger_s)
+    offset = sequence["start_offset_s"] + shift
+    if offset > fault_sequence.MAX_OFFSET_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{name}: fault_sequence: the stagger puts start_offset_s at {offset}, "
+                f"over {fault_sequence.MAX_OFFSET_SECONDS}"
+            ),
+        )
+    return {**sequence, "start_offset_s": offset}
 
 
 @router.patch("/devices/{device_id}/objects/batch")
@@ -44,7 +73,7 @@ def batch_update_objects(
     if "schedule_write_targets" in updates:
         updates["schedule_write_targets"] = normalize_write_targets(updates["schedule_write_targets"], device_id)
     # One name on several objects always breaks the per-device unique name.
-    if "name" in updates and len(objs) > 1:
+    if "name" in updates and len(dict.fromkeys(objs)) > 1:
         raise HTTPException(
             status_code=409,
             detail="batch update cannot set the same name on more than one object",
@@ -53,9 +82,17 @@ def batch_update_objects(
     # whole batch before anything is applied.
     rows = {}
     simulations = {}
-    for obj in objs:
+    sequences = {}
+    # A repeated id is checked once and takes up no place in the stagger.
+    for index, obj in enumerate(dict.fromkeys(objs)):
         row = {**object_config.row_from_object(obj), **updates}
+        if "fault_sequence" in updates:
+            row["fault_sequence"] = _staggered(updates["fault_sequence"], index, body, obj.name)
         check_object_or_400(row, prefix=f"{obj.name}: ")
+        if "fault_sequence" in updates:
+            sequences[obj.id] = row["fault_sequence"] = normalized_fault_sequence(
+                row, set_by_request=True, prefix=f"{obj.name}: ", saved=obj.fault_sequence
+            )
         if "simulation" in updates:
             normalized = normalized_simulation(
                 session,
@@ -78,7 +115,13 @@ def batch_update_objects(
     was_reporting = {obj.id: obj.trend_reporting_enabled for obj in objs}
     for obj in objs:
         for field, value in updates.items():
-            setattr(obj, field, simulations[obj.id] if field == "simulation" else value)
+            if field == "simulation":
+                value = simulations[obj.id]
+            elif field == "fault_sequence":
+                value = sequences[obj.id]
+            setattr(obj, field, value)
+        if "fault_sequence" in updates and sequences[obj.id] is None:
+            fault_sequence_state.clear(obj)
         seed_last_notify_record(obj, was_reporting[obj.id])
     if "trend_sample_cap" in updates:
         for obj in objs:

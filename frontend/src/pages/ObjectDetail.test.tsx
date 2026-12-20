@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useParams } from "react-router-dom";
 import { parseId } from "../utils/ids";
@@ -9,11 +9,13 @@ import { LeaveGuard, UnsavedChangesProvider } from "../components/UnsavedChanges
 import { devicesApi, liveApi, objectsApi, unitsApi } from "../api/endpoints";
 import type { BacnetObjectDTO } from "../api/types";
 import { ApiError } from "../api/http";
+import { inAside, tabsOutsideGrid } from "../testing/layout";
 
 vi.mock("../api/endpoints", () => ({
   devicesApi: { get: vi.fn() },
   objectsApi: { list: vi.fn(), update: vi.fn(), remove: vi.fn() },
   unitsApi: { list: vi.fn() },
+  faultSequenceApi: { start: vi.fn(), stop: vi.fn() },
   trendApi: { range: vi.fn(), exportCsvUrl: vi.fn(() => "") },
   trendStorageApi: { get: vi.fn() },
   engineApi: { status: vi.fn().mockResolvedValue([]) },
@@ -163,8 +165,13 @@ describe("ObjectDetail tab visibility", () => {
     expect(tabs).not.toContain("Schedule");
   });
 
-  it("hides Alarming for a type with no intrinsic reporting", async () => {
+  it("shows Alarming on an output, which alarms on a command failure", async () => {
     const tabs = (await renderFor("binary-output")).map((t) => t.textContent);
+    expect(tabs).toContain("Alarming");
+  });
+
+  it("hides Alarming for a type with no intrinsic reporting", async () => {
+    const tabs = (await renderFor("calendar")).map((t) => t.textContent);
     expect(tabs).not.toContain("Alarming");
   });
 
@@ -191,6 +198,29 @@ describe("ObjectDetail tab visibility", () => {
   it("says there is no trending tab when a notification class is opened at /trending", async () => {
     await renderFor("notification-class", "/devices/599002/objects/5/trending");
     expect(await screen.findByRole("heading", { name: 'No "trending" tab' })).toBeInTheDocument();
+  });
+
+  it("puts Fault Injection after Simulation on every point type", async () => {
+    for (const type of [
+      "analog-input", "analog-output", "analog-value", "binary-input", "binary-output",
+      "binary-value", "multi-state-input", "multi-state-output", "multi-state-value",
+    ]) {
+      const tabs = (await renderFor(type)).map((t) => t.textContent);
+      expect(tabs).toContain("Simulation");
+      expect(tabs.indexOf("Fault Injection")).toBe(tabs.indexOf("Simulation") + 1);
+      cleanup();
+    }
+  });
+
+  it("opens the Fault Injection tab from its URL", async () => {
+    await renderFor("analog-value", "/devices/599002/objects/5/fault-injection");
+    expect(screen.getByRole("link", { name: "Fault Injection" })).toHaveAttribute("aria-current", "page");
+    expect(document.title).toBe("OBJ-1 · Fault Injection · Dev · BACpack");
+  });
+
+  it("has no Fault Injection tab for a schedule", async () => {
+    const tabs = (await renderFor("schedule")).map((t) => t.textContent);
+    expect(tabs).not.toContain("Fault Injection");
   });
 
   it("shows Schedule for a schedule", async () => {
@@ -306,8 +336,8 @@ describe("ObjectDetail after a failed refetch", () => {
     const user = userEvent.setup();
     const description = await screen.findByLabelText("Description");
     await user.type(description, "not saved yet");
-    await user.click(screen.getByRole("link", { name: "Trending" }));
-    await user.click(screen.getByRole("link", { name: "General" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "Trending" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "General" }));
     expect(screen.getByLabelText("Description")).toHaveValue("not saved yet");
   });
 
@@ -368,10 +398,10 @@ describe("ObjectDetail unsaved-changes guard", () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Description"), "edited");
 
-    await user.click(screen.getByRole("link", { name: "Trending" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "Trending" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/devices/599002/objects/5/trending");
-    await user.click(screen.getByRole("link", { name: "General" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "General" }));
     expect(screen.getByLabelText("Description")).toHaveValue("edited");
 
     await act(() => router.navigate("/logs"));
@@ -394,5 +424,61 @@ describe("ObjectDetail unsaved-changes guard", () => {
       </QueryClientProvider>
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Loading object…");
+  });
+});
+
+describe("ObjectDetail layout", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const live = (type: string) => ({
+    object_id: 5,
+    object_type: type,
+    instance: 1,
+    present_value: 1,
+    priority_array: Array(16).fill(null),
+    controlling_priority: null,
+    relinquish_default: 0,
+    status_flags: [],
+    event_state: "normal",
+    reliability: null,
+    out_of_service: false,
+    read_at: "2026-10-16T10:48:02+00:00",
+  });
+
+  it("keeps the tabs above the grid", async () => {
+    await renderFor("analog-value");
+    expect(tabsOutsideGrid(document.body)).toBe(true);
+    expect(screen.getByRole("navigation", { name: "Object sections" })).toHaveClass("bp-tabs--beside-aside");
+  });
+
+  it("puts 'This object' then the priority array in the right column of a commandable object", async () => {
+    vi.mocked(liveApi.object).mockResolvedValue(live("analog-value"));
+    await renderFor("analog-value");
+    const card = screen.getByRole("region", { name: "This object" });
+    const array = await screen.findByLabelText("Priority array", { selector: "aside" });
+    expect(inAside(card)).toBe(true);
+    expect(inAside(array)).toBe(true);
+    expect(card.compareDocumentPosition(array) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has 'This object' and no priority array for an input", async () => {
+    vi.mocked(liveApi.object).mockResolvedValue(live("binary-input"));
+    await renderFor("binary-input");
+    expect(inAside(screen.getByRole("region", { name: "This object" }))).toBe(true);
+    expect(screen.queryByLabelText("Priority array", { selector: "aside" })).toBeNull();
+  });
+});
+
+describe("ObjectDetail layout of a notification class", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows 'This class' on Recipients and 'This object' on General", async () => {
+    await renderFor("notification-class", "/devices/599002/objects/5/recipients");
+    expect(inAside(screen.getByRole("region", { name: "This class" }))).toBe(true);
+    expect(screen.queryByRole("region", { name: "This object" })).toBeNull();
+    cleanup();
+    await renderFor("notification-class");
+    expect(inAside(screen.getByRole("region", { name: "This object" }))).toBe(true);
+    expect(screen.queryByRole("region", { name: "This class" })).toBeNull();
   });
 });

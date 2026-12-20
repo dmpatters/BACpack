@@ -1919,3 +1919,22 @@ def test_a_database_with_a_trended_notification_class_opens_and_builds_after_the
         rows = [object_config.row_from_object(o) for o in device.objects]
         assert [o.trended for o in device.objects] == [False]
         assert object_config.check_device(device.name, rows) is None
+
+
+def test_an_old_database_gains_the_fault_sequence_column(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from bacpack.db import init_db, make_engine, make_session_factory
+    from bacpack.models import BacnetObject
+
+    old = Path(__file__).resolve().parent / "upgrade_fixtures" / "1.0.0"
+    shutil.copytree(old, tmp_path / "data")
+    engine = make_engine(tmp_path / "data" / "bacpack.db")
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        objects = list(session.scalars(select(BacnetObject)))
+        assert objects and all(obj.fault_sequence is None for obj in objects)
+    engine.dispose()

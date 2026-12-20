@@ -18,6 +18,8 @@ import { columnOf } from "../../testing/columns";
 import { expectNamedControls } from "../../testing/controls";
 import { objectsApi } from "../../api/endpoints";
 import type { BacnetObjectDTO } from "../../api/types";
+import { OnObjectPage } from "../../testing/objectPage";
+import { inAside, inMain } from "../../testing/layout";
 
 vi.mock("../../api/endpoints", () => ({
   objectsApi: {
@@ -97,6 +99,19 @@ describe("AlarmFieldsEditor", () => {
     render(<AlarmFieldsEditor objectType="binary-input" value={baseValue()} onChange={() => {}} />);
     expect(screen.queryByLabelText("High limit")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Alarm value")).toBeInTheDocument();
+  });
+
+  it("shows no alarm value field for a Binary Output", () => {
+    render(<AlarmFieldsEditor objectType="binary-output" value={baseValue()} onChange={() => {}} />);
+    expect(screen.queryByLabelText("Alarm value")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("High limit")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Time delay (seconds)")).toBeInTheDocument();
+  });
+
+  it("shows the command failure help for a Multi-state Output", () => {
+    render(<AlarmFieldsEditor objectType="multi-state-output" value={baseValue()} onChange={() => {}} />);
+    expect(screen.getByText(/Feedback_Value differs from Present_Value/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Alarm state numbers")).not.toBeInTheDocument();
   });
 
   it("renders the alarm state numbers field for a multi-state-value object", () => {
@@ -736,6 +751,26 @@ describe("AlarmingTab layout", () => {
     ]) {
       expect(columnOf(field)).toBeNull();
     }
-    expect(screen.getByLabelText("High limit").closest("form")).not.toHaveClass("bp-form--wide");
+  });
+});
+
+describe("AlarmingTab layout", () => {
+  it("puts the form in main and 'This object' in the right column, after it", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const obj = makeObj();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="alarming">
+          <AlarmingTab deviceId={obj.device_id} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+    const card = screen.getByRole("region", { name: "This object" });
+    expect(inMain(screen.getByRole("checkbox", { name: "Alarming enabled" }))).toBe(true);
+    expect(inAside(card)).toBe(true);
+    const grid = container.querySelector(".bp-with-aside");
+    expect(grid?.children[0]).toHaveClass("bp-with-aside__main");
+    expect(grid?.children[1]).toHaveClass("bp-with-aside__aside");
+    expect(inAside(card.querySelector("a") as Element)).toBe(true);
   });
 });

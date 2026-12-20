@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import functools
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from ... import bacpack_version
+from ... import bacpack_version, timeutil
 from ...application import LoggingApplication
 from ...capabilities import capabilities_report
 from ...lifecycle import running_web, service_mode
@@ -19,15 +19,22 @@ router = APIRouter()
 
 
 @router.get("/version")
-def get_version():
+def get_version(request: Request):
     """The installed BACpack version, whether a service manager runs it (the UI
     shows "Restart UI only" only then), and the address the launcher bound
-    (None for a hand-run dev server)."""
+    (None for a hand-run dev server). latest_version and release_url are null
+    unless the update check is on and has found a newer release;
+    update_checked_at is null until a check has succeeded."""
     running = running_web()
+    checker = request.app.state.update_checker
     return {
         "version": bacpack_version(),
         "service": service_mode(),
         "listen_address": running.address if running else None,
+        "latest_version": checker.latest_version,
+        "release_url": checker.release_url,
+        "update_check": checker.enabled,
+        "update_checked_at": timeutil.iso_utc(checker.checked_at) if checker.checked_at else None,
     }
 
 

@@ -25,7 +25,8 @@ from ..bacnet import (
     is_relinquish,
     normalized_attr,
 )
-from .alarm_config import BINARY_ALARM_CONFIG_ATTRS, AlarmConfigWritable
+from .alarm_config import BINARY_ALARM_CONFIG_ATTRS, OUTPUT_ALARM_CONFIG_ATTRS, AlarmConfigWritable
+from .command_failure import CommandFailureAlgorithm, FeedbackTracksCommand
 
 
 def _validate_binary_value(value) -> None:
@@ -109,3 +110,38 @@ class ValidatedBinaryValueObjectCmdIR(
     StatusFlagsMonitored, WritePropertyAllowlisted, RelinquishDefaultWritable, AlarmConfigWritable, BacnetWriteLocked, BinaryRangeValidated, ProxyForwarding, BinaryValueObjectCmdIR
 ):
     _WRITABLE_ATTRS = WritePropertyAllowlisted._WRITABLE_ATTRS | BINARY_ALARM_CONFIG_ATTRS
+
+
+class AlarmingBinaryOutputObject(FeedbackTracksCommand, BinaryOutputObject):
+    """Built on the local BinaryOutputObject, not upstream's
+    BinaryOutputObjectIR, whose __init__ assigns an algorithm that raises on
+    its first evaluation. Same property list as that class."""
+
+    _event_algorithm: CommandFailureAlgorithm
+    _required = (
+        "timeDelay",
+        "notificationClass",
+        "feedbackValue",
+        "eventEnable",
+        "ackedTransitions",
+        "notifyType",
+        "eventTimeStamps",
+        "eventDetectionEnable",
+    )
+    _optional = (  # pyright: ignore[reportAssignmentType]  # bacpypes3 declares the wrong type
+        "eventMessageTexts",
+        "eventMessageTextsConfig",
+        "eventAlgorithmInhibitReference",
+        "timeDelayNormal",
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        bacpypes3_compat.attach_event_algorithm(self, CommandFailureAlgorithm(None, self))
+        self._track_feedback()
+
+
+class ValidatedBinaryOutputObjectIR(
+    StatusFlagsMonitored, WritePropertyAllowlisted, RelinquishDefaultWritable, AlarmConfigWritable, BacnetWriteLocked, BinaryRangeValidated, ProxyForwarding, AlarmingBinaryOutputObject
+):
+    _WRITABLE_ATTRS = WritePropertyAllowlisted._WRITABLE_ATTRS | OUTPUT_ALARM_CONFIG_ATTRS

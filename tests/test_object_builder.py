@@ -15,6 +15,7 @@ from bacpypes3.primitivedata import ObjectIdentifier, ObjectType, PropertyIdenti
 
 from bacpack.models import BacnetObject, Device
 from bacpack.object_builder import OBJECT_CLASSES_IR, build_application
+from bacpack.objects.command_failure import set_feedback_mode
 
 from tests.fakes import _device_and_objects
 
@@ -310,6 +311,10 @@ def _alarming_row_for_type(object_type: str) -> BacnetObject:
         )
     if object_type in ("binary-input", "binary-value"):
         return BacnetObject(**common, alarm_value=True)
+    if object_type == "binary-output":
+        return BacnetObject(**common)
+    if object_type == "multi-state-output":
+        return BacnetObject(**common, state_text=["Off", "Low", "High"])
     if object_type in ("multi-state-input", "multi-state-value"):
         return BacnetObject(**common, state_text=["Off", "Low", "High"], alarm_values=[2])
     raise AssertionError(f"no alarming row builder for {object_type!r}")  # pragma: no cover
@@ -320,6 +325,8 @@ def _trigger_transition(obj, object_type: str) -> None:
         obj.presentValue = 150.0  # above highLimit
     elif object_type in ("binary-input", "binary-value"):
         obj.presentValue = "active"  # matches alarmValue
+    elif object_type in ("binary-output", "multi-state-output"):
+        set_feedback_mode(obj, "mismatch")  # Feedback_Value leaves Present_Value
     elif object_type in ("multi-state-input", "multi-state-value"):
         obj.presentValue = 2  # matches alarmValues
     else:
@@ -904,3 +911,35 @@ def test_a_fixed_trend_log_instance_equal_to_another_rows_id_is_refused_at_build
     ]
     with pytest.raises(ValueError, match="AV-1.*AV-2"):
         build_application(device, objects, trend_session_factory=session_factory)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relinquish_default", [None, "active"])
+async def test_built_binary_output_has_feedback_value_and_command_failure_algorithm(relinquish_default):
+    from bacpack import bacpypes3_compat
+    from bacpack.objects.command_failure import CommandFailureAlgorithm
+
+    device = Device(id=599001, name="Test Device", vendor_identifier=999)
+    nc = BacnetObject(object_type="notification-class", instance_number=1, name="NC-1")
+    row = BacnetObject(
+        object_type="binary-output", instance_number=1, name="BO-1", alarming_enabled=True,
+        notification_class_instance=1, relinquish_default=relinquish_default,
+    )
+    app = build_application(device, [nc, row])
+    obj = app.get_object_name("BO-1")
+
+    assert str(obj.feedbackValue) == str(obj.presentValue)
+    assert str(obj.presentValue) == (relinquish_default or "inactive")
+    assert isinstance(bacpypes3_compat.event_algorithm(obj), CommandFailureAlgorithm)
+
+
+@pytest.mark.asyncio
+async def test_analog_output_alarming_is_unchanged():
+    device = Device(id=599001, name="Test Device", vendor_identifier=999)
+    nc = BacnetObject(object_type="notification-class", instance_number=1, name="NC-1")
+    row = BacnetObject(
+        object_type="analog-output", instance_number=1, name="AO-1", alarming_enabled=True,
+        notification_class_instance=1, alarm_high_limit=50.0, units="percent",
+    )
+    obj = build_application(device, [nc, row]).get_object_name("AO-1")
+    assert obj.highLimit == 50.0

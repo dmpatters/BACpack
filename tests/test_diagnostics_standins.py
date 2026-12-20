@@ -476,7 +476,7 @@ _OBJECT_KEPT = {
     "alarm_time_delay", "alarm_time_delay_normal", "alarm_notify_type", "alarm_event_enable",
     "alarm_high_limit", "alarm_low_limit", "alarm_deadband", "alarm_limit_enable", "alarm_value",
     "alarm_values", "alarm_event_detection_enable", "notification_priority", "notification_ack_required",
-    "simulation",
+    "simulation", "fault_sequence",  # states, numbers and Reliability names: no free text
 }
 _CONNECTOR_REPLACED = {"name", "url", "auth_username", "remote_address", "headers", "mappings", "write_mappings"}
 _CONNECTOR_KEPT = {

@@ -481,3 +481,31 @@ async def test_a_newer_clock_offset_committed_while_the_clear_waits_stays(sessio
 
     with session_factory() as session:
         assert session.get(Device, 1).runtime.pending_clock_offset == 42.0
+
+
+@pytest.mark.asyncio
+async def test_pending_feed_and_connector_feed_are_paused(session_factory):
+    from bacpack import fault_cover
+
+    with session_factory() as session:
+        device = Device(id=1, name="D")
+        session.add(device)
+        obj = BacnetObject(device=device, object_type="analog-value", instance_number=1, name="AV-1")
+        session.add(obj)
+        session.commit()
+        object_id = obj.id
+
+    app = _build(session_factory)
+    poller = PendingWritePoller(session_factory, app, 1)
+    fault_cover.cover(object_id)
+    with session_factory() as session:
+        session.get(BacnetObject, object_id).queue_feed_write(42.0)
+        session.commit()
+
+    await poller.apply_due()
+
+    live = app.get_object_id(ObjectIdentifier(("analog-value", 1)))
+    assert live.priorityArray[9].null is not None
+    assert fault_cover.get(object_id).last_driver == (True, 42.0)
+    with session_factory() as session:
+        assert session.get(BacnetObject, object_id).runtime.pending_feed_queued is False

@@ -31,6 +31,7 @@ import { formatLiveValue } from "../../utils/liveValues";
 import { formatUtcTime } from "../../utils/time";
 import { useNow } from "../../utils/useNow";
 import { useTabShown } from "../Tabs";
+import ObjectTabLayout from "../ObjectTabLayout";
 
 interface FormState {
   on: boolean;
@@ -121,85 +122,9 @@ export default function SimulationTab({
   const decimals = Number.isInteger(Number(form.values.decimals)) ? Number(form.values.decimals) : 2;
 
   return (
-    <>
-      {fed && (
-        <Callout tone="danger">
-          Fed by connector {obj.fed_by_connector_name}. Remove that mapping to simulate
-          it.
-        </Callout>
-      )}
-      <div className={form.on ? "bp-sim" : "bp-sim bp-sim--off"}>
-        <Form
-          className="bp-sim__form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (problem.canSubmit()) save.mutate(form);
-          }}
-        >
-          <CheckField
-            label="Simulate this object"
-            help="At priority 10."
-            checked={form.on}
-            disabled={fed}
-            onChange={(e) => setForm((f) => ({ ...f, on: e.target.checked }))}
-          />
-          <Fieldset legend="Simulation" disabled={off}>
-            {KINDS[family].length > 3 ? (
-              <FormGrid>
-                <Field label="Kind">
-                  <select id="sim_kind" value={form.kind} onChange={(e) => changeKind(e.target.value)}>
-                    {KINDS[family].map((kind) => (
-                      <option key={kind} value={kind}>
-                        {KIND_LABELS[kind]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </FormGrid>
-            ) : (
-              <Segmented
-                label="Kind"
-                value={form.kind}
-                options={KINDS[family].map((kind) => ({ value: kind, label: KIND_LABELS[kind] }))}
-                onChange={changeKind}
-                disabled={off}
-              />
-            )}
-          </Fieldset>
-          <SimulationFields
-            family={family}
-            kind={form.kind}
-            values={form.values}
-            onChange={(values: SimValues) => setForm((f) => ({ ...f, values }))}
-            disabled={off}
-            idPrefix="sim"
-            unit={unit}
-            errors={errors}
-            sources={sources}
-            stateNames={family === "multi-state" ? stateNames : undefined}
-          />
-          <FormActions>
-            <Button variant="primary" type="submit" disabled={save.isPending || fed}>
-              Save
-            </Button>
-            <Button
-              variant="ghost"
-              type="button"
-              disabled={off}
-              onClick={() => setForm((f) => ({ ...f, values: toValues(defaultSimulation(family, f.kind)) }))}
-            >
-              Reset to defaults
-            </Button>
-          </FormActions>
-          {problem.shown && <ErrorBlock lead="Can't save:">{problem.shown}</ErrorBlock>}
-          <ActionStatus
-            action={save}
-            failed="Couldn't save"
-            done={baseline.on ? "Saved." : "Saved. Simulation off."}
-            hideDone={dirty}
-          />
-        </Form>
-        <div className="bp-sim__preview">
+    <ObjectTabLayout
+      card={
+        <div className={form.on ? undefined : "bp-sim--off"}>
           <SimulationPreview
             family={family}
             sim={shown}
@@ -212,8 +137,84 @@ export default function SimulationTab({
             followLine={followLine}
           />
         </div>
-      </div>
-    </>
+      }
+    >
+      {fed && (
+        <Callout tone="danger">
+          Fed by connector {obj.fed_by_connector_name}. Remove that mapping to simulate
+          it.
+        </Callout>
+      )}
+      <Form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (problem.canSubmit()) save.mutate(form);
+        }}
+      >
+        <CheckField
+          label="Simulate this object"
+          help="At priority 10."
+          checked={form.on}
+          disabled={fed}
+          onChange={(e) => setForm((f) => ({ ...f, on: e.target.checked }))}
+        />
+        <Fieldset legend="Simulation" disabled={off}>
+          {KINDS[family].length > 3 ? (
+            <FormGrid>
+              <Field label="Kind">
+                <select id="sim_kind" value={form.kind} onChange={(e) => changeKind(e.target.value)}>
+                  {KINDS[family].map((kind) => (
+                    <option key={kind} value={kind}>
+                      {KIND_LABELS[kind]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </FormGrid>
+          ) : (
+            <Segmented
+              label="Kind"
+              value={form.kind}
+              options={KINDS[family].map((kind) => ({ value: kind, label: KIND_LABELS[kind] }))}
+              onChange={changeKind}
+              disabled={off}
+            />
+          )}
+        </Fieldset>
+        <SimulationFields
+          family={family}
+          kind={form.kind}
+          values={form.values}
+          onChange={(values: SimValues) => setForm((f) => ({ ...f, values }))}
+          disabled={off}
+          idPrefix="sim"
+          unit={unit}
+          errors={errors}
+          sources={sources}
+          stateNames={family === "multi-state" ? stateNames : undefined}
+        />
+        <FormActions>
+          <Button variant="primary" type="submit" disabled={save.isPending || fed}>
+            Save
+          </Button>
+          <Button
+            variant="ghost"
+            type="button"
+            disabled={off}
+            onClick={() => setForm((f) => ({ ...f, values: toValues(defaultSimulation(family, f.kind)) }))}
+          >
+            Reset to defaults
+          </Button>
+        </FormActions>
+        {problem.shown && <ErrorBlock lead="Can't save:">{problem.shown}</ErrorBlock>}
+        <ActionStatus
+          action={save}
+          failed="Couldn't save"
+          done={baseline.on ? "Saved." : "Saved. Simulation off."}
+          hideDone={dirty}
+        />
+      </Form>
+    </ObjectTabLayout>
   );
 }
 

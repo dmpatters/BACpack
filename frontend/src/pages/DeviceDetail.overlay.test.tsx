@@ -185,7 +185,7 @@ describe("an object's overlay", () => {
     const router = renderAt("/devices/1");
     await openRow(user, "AV-A");
     const dialog = await screen.findByRole("dialog", { name: "AV-A" });
-    await user.click(within(dialog).getByRole("link", { name: "Trending" }));
+    await user.click(within(within(dialog).getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "Trending" }));
     expect(router.state.location.pathname).toBe("/devices/1/objects/5/trending");
     expect(router.state.historyAction).toBe("REPLACE");
     await act(() => router.navigate(-1));
@@ -198,7 +198,7 @@ describe("an object's overlay", () => {
     const router = renderAt("/devices/1/objects/5/trending");
     const dialog = await screen.findByRole("dialog", { name: "AV-A" });
     expect(screen.getByText("AV-B", { selector: "td" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("link", { name: "Trending" })).toHaveAttribute("aria-current", "page");
+    expect(within(within(dialog).getByRole("navigation", { name: "Object sections" })).getByRole("link", { name: "Trending" })).toHaveAttribute("aria-current", "page");
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(router.state.location.pathname).toBe("/devices/1");
     expect(router.state.historyAction).toBe("REPLACE");

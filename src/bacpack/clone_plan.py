@@ -25,6 +25,7 @@ from .models import (
     ALARMABLE_TYPES,
     ANALOG_TYPES,
     BINARY_TYPES,
+    COMMAND_FAILURE_TYPES,
     COMMANDABLE_TYPES,
     INPUT_TYPES,
     MAX_TREND_SAMPLE_CAP,
@@ -321,6 +322,8 @@ class Planner:
             deadband = as_number(props.get("deadband"))
             row["alarm_deadband"] = 0.0 if deadband is None else deadband
             row["alarm_limit_enable"] = as_bits(props.get("limit-enable"), 2)
+        elif object_type in COMMAND_FAILURE_TYPES:
+            pass
         elif object_type in BINARY_TYPES:
             row["alarm_value"] = {"active": True, "inactive": False}.get(props.get("alarm-value"))
         else:

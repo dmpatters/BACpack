@@ -4,6 +4,7 @@ import { objectsApi } from "../../api/endpoints";
 import type { BacnetObjectDTO } from "../../api/types";
 import Button from "../Button";
 import { CheckField, Field, Fieldset, Form, FormActions, FormGrid } from "../Form";
+import ObjectTabLayout from "../ObjectTabLayout";
 import { ActionStatus } from "../AsyncState";
 import { differs, useDraft, useUnsavedChanges } from "../UnsavedChanges";
 import { ANALOG_TYPES } from "../../utils/objectTypes";
@@ -11,6 +12,8 @@ import { TransitionChecks, transitionsOrDefault } from "../TransitionChecks";
 
 const BINARY_TYPES = new Set(["binary-input", "binary-value"]);
 const MULTISTATE_TYPES = new Set(["multi-state-input", "multi-state-value"]);
+// Alarm on Feedback_Value differing from Present_Value: no alarm value or limits.
+const COMMAND_FAILURE_TYPES = new Set(["binary-output", "multi-state-output"]);
 
 /** State numbers separated by commas, semicolons or spaces; `bad` is the
  * first piece that isn't a whole number. */
@@ -70,6 +73,7 @@ export function AlarmFieldsEditor({
   const isAnalog = ANALOG_TYPES.includes(objectType);
   const isBinary = BINARY_TYPES.has(objectType);
   const isMultiState = MULTISTATE_TYPES.has(objectType);
+  const isCommandFailure = COMMAND_FAILURE_TYPES.has(objectType);
 
   // Local raw-text buffer for the comma-separated field, decoupled from the
   // parsed-array round-trip (join(", ")) so an in-progress "," or trailing
@@ -162,6 +166,10 @@ export function AlarmFieldsEditor({
           checked={value.alarm_event_detection_enable}
           onChange={(e) => onChange({ ...value, alarm_event_detection_enable: e.target.checked })}
         />
+      )}
+
+      {showLimits && isCommandFailure && (
+        <p className="bp-help">Alarms when Feedback_Value differs from Present_Value for the time delay.</p>
       )}
 
       {showLimits && isAnalog && (
@@ -318,7 +326,7 @@ export default function AlarmingTab({
   useUnsavedChanges(dirty, `/devices/${deviceId}/objects/${obj.id}`);
 
   return (
-    <div>
+    <ObjectTabLayout>
       <Form
         onSubmit={(e) => {
           e.preventDefault();
@@ -367,6 +375,6 @@ export default function AlarmingTab({
           hideDone={dirty}
         />
       </Form>
-    </div>
+    </ObjectTabLayout>
   );
 }

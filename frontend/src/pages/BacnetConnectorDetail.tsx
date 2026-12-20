@@ -13,9 +13,11 @@ import Banner, { LoadError, errorMessage, type Notice } from "../components/Bann
 import ConnectorHealthPill from "../components/ConnectorHealth";
 import RemotePointPicker from "../components/RemotePointPicker";
 import { isCommandable } from "../utils/objectTypes";
-import { formatUtcBare } from "../utils/time";
+import { formatUtc, formatUtcBare } from "../utils/time";
 import Button from "../components/Button";
+import Card from "../components/Card";
 import PageHeader from "../components/PageHeader";
+import WithAside from "../components/WithAside";
 import SidePanel from "../components/SidePanel";
 import { useConfirm } from "../components/ConfirmDialog";
 import { ClipCell, EmptyValue, RowActions, SortHeader, TableFrame } from "../components/DataTable";
@@ -274,43 +276,58 @@ export default function BacnetConnectorDetail({ connector }: { connector: Connec
             {deviceId}.
           </>
         }
-        actions={
-          <Button
-            variant="danger"
-            onClick={() => {
-              const total = reads.length + writes.length;
-              ask({
-                title: `Delete ${connector.name}?`,
-                body: `This removes the connector and its ${total} ${total === 1 ? "mapping" : "mappings"}.`,
-                confirmLabel: "Delete connector",
-                onConfirm: () => deleteConnector.mutateAsync(),
-              });
-            }}
-          >
-            Delete connector
-          </Button>
-        }
       />
       <Banner notice={notice} />
       {dialog}
 
-      <p>
-        <ConnectorHealthPill status={s} enabled={connector.enabled} />
-        {s?.bound_address && (
+      <WithAside
+        aside={
           <>
-            {" "}
-            bound to <code>{s.bound_address}</code>
+            <Card title="Status">
+              <p>
+                <ConnectorHealthPill status={s} enabled={connector.enabled} />
+                {s?.bound_address && (
+                  <>
+                    {" "}
+                    bound to <code>{s.bound_address}</code>
+                  </>
+                )}
+                {s?.no_rpm && " · no ReadPropertyMultiple, reading one property at a time"}
+                {s?.last_error && ` · ${s.last_error}`}
+              </p>
+              <dl className="bp-facts">
+                <dt>Last poll</dt>
+                <dd>{s?.last_poll_at ? formatUtc(s.last_poll_at) : "Not yet"}</dd>
+                <dt>Mappings</dt>
+                <dd>{reads.length + writes.length}</dd>
+              </dl>
+            </Card>
+            <Card title="Delete">
+              <p className="bp-help">Removes the connector and its mappings.</p>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const total = reads.length + writes.length;
+                  ask({
+                    title: `Delete ${connector.name}?`,
+                    body: `This removes the connector and its ${total} ${total === 1 ? "mapping" : "mappings"}.`,
+                    confirmLabel: "Delete connector",
+                    onConfirm: () => deleteConnector.mutateAsync(),
+                  });
+                }}
+              >
+                Delete connector
+              </Button>
+            </Card>
           </>
-        )}
-        {s?.no_rpm && " · no ReadPropertyMultiple, reading one property at a time"}
-        {s?.last_error && ` · ${s.last_error}`}
-      </p>
-
-      <BacnetSettingsForm
-        connector={connector}
-        action={updateConnector}
-        onSave={(body, onSaved) => updateConnector.mutate(body, { onSuccess: onSaved })}
-      />
+        }
+      >
+        <BacnetSettingsForm
+          connector={connector}
+          action={updateConnector}
+          onSave={(body, onSaved) => updateConnector.mutate(body, { onSuccess: onSaved })}
+        />
+      </WithAside>
 
       <h2>Read mappings ({reads.length})</h2>
       <p className="bp-muted">

@@ -42,7 +42,7 @@ The embeddable zip ignores `site-packages` until `python314._pth` lists `Lib\sit
 SHA-256 values are in `install.ps1` and `build_bundle.ps1`.
 
 - `WinSW-x64.exe` v2.12.0 from the GitHub release: `05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA`.
-- `python-3.14.10-embed-amd64.zip` from python.org: `90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159`. It matches the digest in python.org's `.sigstore` bundle.
+- `python-3.14.11-embed-amd64.zip` from python.org: `52B9775FE08EB7344068FB2EA161482CD78FDCCBBE921603271CD60AAAEC5964`. It matches the digest in python.org's `.sigstore` bundle.
 
 The bundle stays on a Python line that still gets Windows builds (3.13 stopped at 3.13.17).
 

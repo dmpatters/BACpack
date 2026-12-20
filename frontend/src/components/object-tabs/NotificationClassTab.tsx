@@ -4,6 +4,8 @@ import type { BacnetObjectDTO, NotificationRecipientEntry } from "../../api/type
 import { WEEKDAY_SHORT } from "../../utils/calendarDates";
 import { changedFields } from "../../utils/objectForm";
 import Button from "../Button";
+import Card from "../Card";
+import ObjectTabLayout from "../ObjectTabLayout";
 import { Field, Fieldset, Form, FormActions, FormGrid, useSubmitProblem } from "../Form";
 import { TransitionChecks, transitionsOrDefault, type Transitions } from "../TransitionChecks";
 import { ActionStatus } from "../AsyncState";
@@ -238,8 +240,17 @@ export default function NotificationClassTab({
   const dirty = differs(shownPriority.map(Number), savedPriority) || differs(shownAck, savedAck) || differs(currentRecipients, baseline.recipients);
   useUnsavedChanges(dirty, `/devices/${deviceId}/objects/${obj.id}`);
 
+  const count = baseline.recipients.length;
+
   return (
-    <div>
+    <ObjectTabLayout
+      card={
+        <Card title="This class">
+          <p className="bp-help">{`${obj.object_type}:${obj.instance_number}`}</p>
+          <p>{`${count} ${count === 1 ? "recipient" : "recipients"}`}</p>
+        </Card>
+      }
+    >
       <Form
         noValidate
         onSubmit={(e) => {
@@ -313,6 +324,6 @@ export default function NotificationClassTab({
           hideDone={dirty}
         />
       </Form>
-    </div>
+    </ObjectTabLayout>
   );
 }

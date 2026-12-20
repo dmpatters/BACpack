@@ -1,14 +1,16 @@
 // Canonical list of types with intrinsic event reporting -- the single
-// source of truth for which object types are alarming-capable. Binary
-// Output and Multi-state Output are deliberately absent: they would need
-// the Command Failure algorithm, which bacpypes3 doesn't implement.
+// source of truth for which object types are alarming-capable. Binary and
+// Multi-state Output alarm on a command failure (Feedback_Value differing
+// from Present_Value), so they have no alarm value or limits.
 export const ALARMING_CAPABLE_TYPES = [
   "analog-input",
   "analog-output",
   "analog-value",
   "binary-input",
+  "binary-output",
   "binary-value",
   "multi-state-input",
+  "multi-state-output",
   "multi-state-value",
 ] as const;
 

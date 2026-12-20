@@ -7,6 +7,8 @@ import { expectNamedControls } from "../../testing/controls";
 import { columnOf } from "../../testing/columns";
 import { objectsApi } from "../../api/endpoints";
 import type { BacnetObjectDTO } from "../../api/types";
+import { OnObjectPage } from "../../testing/objectPage";
+import { inAside, inMain } from "../../testing/layout";
 
 vi.mock("../../api/endpoints", () => ({
   objectsApi: { update: vi.fn() },
@@ -61,7 +63,6 @@ describe("GeneralTab", () => {
     expect(object.closest(".bp-columns")).toBeNull();
     expect(object.compareDocumentPosition(behavior) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(object.closest("form")).toBe(behavior.closest("form"));
-    expect(object.closest("form")).not.toHaveClass("bp-form--wide");
   });
 
   it("says what BACnet writable covers on this type", () => {
@@ -407,5 +408,26 @@ describe("GeneralTab states", () => {
     await user.selectOptions(screen.getByLabelText(/start value/i), "active");
     await user.click(screen.getByRole("button", { name: /save/i }));
     expect(vi.mocked(objectsApi.update).mock.lastCall![2]).toEqual({ active_text: "Alarm", start_value: "active" });
+  });
+});
+
+describe("GeneralTab layout", () => {
+  it("puts the form in main and 'This object' in the right column, after it", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const obj = makeObj();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="general">
+          <GeneralTab deviceId={obj.device_id} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+    const card = screen.getByRole("region", { name: "This object" });
+    expect(inMain(screen.getByRole("group", { name: "Object" }))).toBe(true);
+    expect(inAside(card)).toBe(true);
+    const grid = container.querySelector(".bp-with-aside");
+    expect(grid?.children[0]).toHaveClass("bp-with-aside__main");
+    expect(grid?.children[1]).toHaveClass("bp-with-aside__aside");
+    expect(inAside(card.querySelector("a") as Element)).toBe(true);
   });
 });

@@ -78,6 +78,7 @@ export default function DeviceProcessTab({ deviceId }: { deviceId: number }) {
 
       <Columns>
         <div>
+          <h2>Process</h2>
           <dl className="bp-facts" data-testid="process-info" aria-label="Process">
             <dt>BACnet</dt>
             <dd>{dccText(status.dcc_state)}</dd>

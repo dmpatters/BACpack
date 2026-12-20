@@ -17,7 +17,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bacpack_version, config_connectors, device_clock, object_config, timeutil
+from . import bacpack_version, config_connectors, device_clock, fault_sequence, fault_sequence_state, object_config, timeutil
 from .backup_restore import BACKUP_FAILURE_TIMEOUT
 from .choices import CONNECTOR_TYPES, NETWORK_ROLES, canonical, canonicalize_object_fields
 from .config_schemas import ConfigImportError, DeviceCreate, ObjectCreate, refuse_unknown_keys
@@ -95,6 +95,7 @@ OBJECT_FIELD_DEFAULTS = {
     "notification_ack_required": None,
     "notification_recipient_list": None,
     "simulation": None,
+    "fault_sequence": None,
 }
 OBJECT_FIELDS = ["object_type", "instance_number", "name", *OBJECT_FIELD_DEFAULTS]
 # The device's network role; links are device
@@ -111,7 +112,7 @@ _DEVICE_KEYS = {
     "id", "name", "description", "location", "vendor_identifier", "vendor_name", "bind_address",
     "backup_failure_timeout", "objects", *NETWORK_KEYS,
 }
-_TOP_LEVEL_KEYS = {"version", "bacpack_version", "devices", "settings", "connectors"}
+_TOP_LEVEL_KEYS = {"version", "bacpack_version", "devices", "settings", "connectors", "running_sequences"}
 
 
 _RESTORE_CARRIES_ONLY_BACNET = "a restore file carries only this device's BACnet connectors"
@@ -137,14 +138,36 @@ def export_config(
     *,
     connectors: Iterable[Connector] | None = None,
     settings: ServerSettings | None = None,
+    running: Iterable[tuple[int, str, int]] | None = None,
 ) -> dict:
+    """`running` (device id, object type, instance) lists the sequences to
+    mark as running; None leaves the key out. It sits beside the devices,
+    not in an object's fields, so no CSV carries it."""
     document: dict = {"version": CONFIG_VERSION, "bacpack_version": bacpack_version()}
     if settings is not None:
         document["settings"] = config_connectors.export_settings(settings)
     document["devices"] = [_device_to_dict(d) for d in devices]
     if connectors is not None:
         document["connectors"] = config_connectors.export_connectors(connectors)
+    if running is not None:
+        document["running_sequences"] = [
+            {"device": device_id, "object_type": object_type, "instance_number": instance}
+            for device_id, object_type, instance in running
+        ]
     return document
+
+
+def running_sequences(devices: Iterable[Device]) -> list[tuple[int, str, int]]:
+    """The sequences playing now: run flag set, a sequence saved, and a type
+    that takes one."""
+    return [
+        (device.id, obj.object_type, obj.instance_number)
+        for device in devices
+        for obj in device.objects
+        if obj.runtime.fault_sequence_run
+        and obj.fault_sequence is not None
+        and obj.object_type in fault_sequence.SEQUENCE_TYPES
+    ]
 
 
 def _device_to_dict(device: Device) -> dict:
@@ -232,6 +255,8 @@ class ParsedConfig:
     devices: List[dict]
     connectors: List[dict]
     settings: dict | None
+    # None when the file has no `running_sequences` key.
+    running: List[tuple[int, str, int]] | None = None
 
 
 def parse_config(data: dict) -> List[dict]:
@@ -250,10 +275,37 @@ def parse_config_document(data: dict) -> ParsedConfig:
     refuse_unknown_keys(data, _TOP_LEVEL_KEYS, context="config file")
     devices = _parse_devices(data["devices"])
     return ParsedConfig(
+        running=_parse_running(data["running_sequences"], devices) if "running_sequences" in data else None,
         devices=devices,
         connectors=config_connectors.parse_connectors(data["connectors"]) if "connectors" in data else [],
         settings=config_connectors.parse_settings(data["settings"]) if "settings" in data else None,
     )
+
+
+def _parse_running(raw: object, devices: List[dict]) -> List[tuple[int, str, int]]:
+    """The file's running list, each entry naming an object the file holds."""
+    if not isinstance(raw, list):
+        raise ConfigImportError("running_sequences must be a list")
+    held = {(d["id"], o["object_type"], o["instance_number"]) for d in devices for o in d["objects"]}
+    running = []
+    for i, entry in enumerate(raw):
+        context = f"running_sequences[{i}]"
+        if not isinstance(entry, dict):
+            raise ConfigImportError(f"{context}: must be an object")
+        refuse_unknown_keys(entry, ("device", "object_type", "instance_number"), context=context)
+        device_id, object_type, instance = entry.get("device"), entry.get("object_type"), entry.get("instance_number")
+        if not all(_is_whole(n) for n in (device_id, instance)) or not isinstance(object_type, str):
+            raise ConfigImportError(f"{context}: needs a device and instance_number (whole numbers) and an object_type")
+        key = (device_id, canonical(object_type, OBJECT_TYPES), instance)
+        if key not in held:
+            raise ConfigImportError(f"{context}: {object_type}:{instance} on device {device_id} is not in this file")
+        running.append(key)
+    # A repeated entry names one sequence.
+    return list(dict.fromkeys(running))
+
+
+def _is_whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _parse_devices(devices_raw: list) -> List[dict]:
@@ -421,6 +473,7 @@ def sync_objects_for_device(
     dry_run: bool,
     feeds_checked: bool = False,
     new_ids: NewObjectIds | None = None,
+    stop_reason: str = "stopped",
 ) -> dict:
     """Sync `device`'s objects to `object_rows`, matched by (object_type,
     instance_number): create, update, and **delete** any object not listed.
@@ -430,8 +483,11 @@ def sync_objects_for_device(
     stored mappings aren't consulted for a simulated object here.
     `new_ids`: a dry run's id plan, shared by every device a config sync
     plans, so each device's new objects get the ids left after the devices
-    before it."""
+    before it. Every object written ends stopped (`stop_reason` says why on a
+    running one); a sequence is checked for fit only where it is new or
+    changed, and stored in its normalized form."""
     existing_by_identifier = {(o.object_type, o.instance_number): o for o in device.objects}
+    object_rows = prepare_sequences(object_rows, existing_by_identifier)
     seen = {(row["object_type"], row["instance_number"]) for row in object_rows}
     created, updated, deleted = [], [], []
 
@@ -493,6 +549,10 @@ def sync_objects_for_device(
                     if field not in ("object_type", "instance_number"):
                         setattr(existing, field, value)
                 seed_last_notify_record(existing, was_reporting)
+                if "fault_sequence" in row and row["fault_sequence"] is None:
+                    fault_sequence_state.clear(existing)
+                elif existing.runtime.fault_sequence_run:
+                    fault_sequence_state.stop(existing, stop_reason)
     if renamed and not dry_run:
         session.flush()
 
@@ -514,6 +574,36 @@ def sync_objects_for_device(
             raise ConfigImportError(problem)
 
     return {"created": created, "updated": updated, "deleted": deleted}
+
+
+def prepare_sequences(object_rows: List[dict], existing_by_identifier: dict) -> List[dict]:
+    """`object_rows` with each sequence normalized. One that is new or
+    changed must fit its point (ConfigImportError otherwise); one equal to
+    the saved sequence is let through, so a file exported before a later
+    misfit still imports."""
+    prepared = []
+    for row in object_rows:
+        sequence = row.get("fault_sequence")
+        if sequence is None:
+            prepared.append(row)
+            continue
+        normalized = fault_sequence.normalize(sequence)
+        existing = existing_by_identifier.get((row["object_type"], row["instance_number"]))
+        saved = existing.fault_sequence if existing is not None else None
+        if saved is None or fault_sequence.normalize(saved) != normalized:
+            as_saved = (
+                {**object_config.row_from_object(existing), **row}
+                if existing is not None
+                else object_config.row_from_object(BacnetObject(**row))
+            )
+            try:
+                fault_sequence.check_fit(row["object_type"], as_saved, normalized)
+            except ValueError as exc:
+                raise ConfigImportError(
+                    f"{row['object_type']}:{row['instance_number']}: fault_sequence: {exc}"
+                ) from exc
+        prepared.append({**row, "fault_sequence": normalized})
+    return prepared
 
 
 def _plan_trend_log_identities(
@@ -549,6 +639,8 @@ def sync_config(
     dry_run: bool,
     connectors: List[dict] | None = None,
     settings: dict | None = None,
+    running: List[tuple[int, str, int]] | None = None,
+    start_sequences: bool = False,
 ) -> dict:
     """Apply parse_config_document's output (or, with dry_run, only plan it).
     A device absent from `parsed_devices` is deleted with everything it
@@ -558,7 +650,12 @@ def sync_config(
     `connectors` (None = the caller doesn't handle them): the file's
     connectors, created or updated by name; others are left alone. `settings`
     (None = leave them alone). Everything is planned before the first write,
-    so a refusal leaves the session untouched."""
+    so a refusal leaves the session untouched.
+
+    Every sequence written ends stopped. `running` is the file's running
+    list (None: the file has none); with `start_sequences` the apply starts
+    those, and the plan's `sequences_in_file` counts them when the key is
+    there."""
     connector_plan = None
     if connectors is not None:
         connector_plan = config_connectors.plan_connectors(
@@ -574,9 +671,17 @@ def sync_config(
         {row["id"]: row["name"] for row in parsed_devices}, {i: d.name for i, d in existing_devices.items()}
     )
     _check_planned_links(session, parsed_devices, existing_devices.keys())
+    # Every sequence is checked for fit before the first write.
+    for device_row in parsed_devices:
+        held = existing_devices.get(device_row["id"])
+        prepare_sequences(
+            device_row["objects"],
+            {(o.object_type, o.instance_number): o for o in held.objects} if held is not None else {},
+        )
     seen_ids = set()
     devices_created, devices_updated, devices_deleted = [], [], []
     objects_by_device: dict[int, dict] = {}
+    devices_by_id: dict[int, Device] = {}
     new_ids = NewObjectIds(session) if dry_run else None
 
     for device_row in parsed_devices:
@@ -606,6 +711,7 @@ def sync_config(
                     saved.get(i) or DeviceLink(linked_device_id=i) for i in device_row.get("bbmd_links", [])
                 ]
 
+        devices_by_id[device_id] = device
         objects_by_device[device_id] = sync_objects_for_device(
             session,
             device,
@@ -628,8 +734,10 @@ def sync_config(
             config_connectors.apply_connector_plan(session, connector_plan)
         if settings is not None and settings_changed:
             config_connectors.apply_settings(session, settings)
+        if start_sequences and running:
+            _start_listed(devices_by_id, running)
 
-    return {
+    result = {
         "devices_created": devices_created,
         "devices_updated": devices_updated,
         "devices_deleted": devices_deleted,
@@ -640,6 +748,39 @@ def sync_config(
         "needs_credentials": connector_plan.needs_credentials if connector_plan else {},
         "settings_changed": settings_changed,
     }
+    if running is not None:
+        result["sequences_in_file"] = _sequences_in_file(parsed_devices, running)
+    return result
+
+
+def _startable(row: dict | None) -> bool:
+    return (
+        row is not None
+        and row.get("fault_sequence") is not None
+        and row["object_type"] in fault_sequence.SEQUENCE_TYPES
+    )
+
+
+def _sequences_in_file(parsed_devices: List[dict], running: List[tuple[int, str, int]]) -> dict:
+    """What a start would do: the listed sequences that can run, and how many
+    of those send to a controller."""
+    rows = {
+        (d["id"], o["object_type"], o["instance_number"]): o for d in parsed_devices for o in d["objects"]
+    }
+    playable = [rows[key] for key in running if _startable(rows.get(key))]
+    return {
+        "running": len(playable),
+        "to_controller": sum(1 for row in playable if row["fault_sequence"].get("target") == "controller"),
+    }
+
+
+def _start_listed(devices_by_id: Dict[int, Device], running: List[tuple[int, str, int]]) -> None:
+    wanted = set(running)
+    for device_id, device in devices_by_id.items():
+        for obj in device.objects:
+            if (device_id, obj.object_type, obj.instance_number) in wanted and obj.fault_sequence is not None:
+                if obj.object_type in fault_sequence.SEQUENCE_TYPES:
+                    fault_sequence_state.start(obj)
 
 
 def _add_device(session: Session, device_row: dict, *, dry_run: bool) -> Device:
@@ -802,6 +943,9 @@ def apply_device_restore(session: Session, device: Device, data: bytes) -> dict:
     # parse_config_document also refuses file,1's reserved object name,
     # which object_builder won't start with -- or endRestore would ACK and
     # the device then crash.
+    # A restore never starts a sequence, so a running list in the file is not
+    # read (its device ids are another server's, too).
+    document = {key: value for key, value in document.items() if key != "running_sequences"}
     document = parse_config_document({**document, "devices": [entry], "connectors": connectors})
     (parsed,) = document.devices
     # Every other device's objects stay as stored, so the connectors are
@@ -825,7 +969,9 @@ def apply_device_restore(session: Session, device: Device, data: bytes) -> dict:
     device.vendor_identifier = parsed["vendor_identifier"]
     device.vendor_name = parsed["vendor_name"]
     device.backup_failure_timeout = parsed["backup_failure_timeout"]
-    summary = sync_objects_for_device(session, device, parsed["objects"], dry_run=False, feeds_checked=True)
+    summary = sync_objects_for_device(
+        session, device, parsed["objects"], dry_run=False, feeds_checked=True, stop_reason="restored"
+    )
     session.flush()
     config_connectors.apply_connector_plan(session, connector_plan)
     summary = {

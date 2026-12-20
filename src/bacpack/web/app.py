@@ -34,6 +34,7 @@ from ..db import (
 from ..engine import EngineManager
 from ..log_capture import install_log_capture
 from ..trending import TrendPruner, run_retention_task
+from ..update_check import UpdateChecker
 from .api import router as api_router
 from .auth_middleware import install_auth
 from .host_names import OwnNames, machine_names
@@ -172,6 +173,9 @@ def create_app(db_path: Optional[str] = None, *, process_factory=None) -> FastAP
         )
         health_check_task = asyncio.ensure_future(app.state.engine.run_health_check_task())
 
+        app.state.update_checker = UpdateChecker(session_factory)
+        app.state.update_checker.start()
+
         await app.state.engine.reattach_running_devices()
         resume_task = asyncio.ensure_future(app.state.engine.resume_remembered_devices())
         yield
@@ -188,6 +192,7 @@ def create_app(db_path: Optional[str] = None, *, process_factory=None) -> FastAP
             finally:
                 await app.state.engine.stop_all_for_shutdown()
         finally:
+            await app.state.update_checker.stop()
             # Whatever failed above, the queued log lines (often about that
             # failure) must reach the database before the process exits.
             retention_task.cancel()

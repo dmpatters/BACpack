@@ -1,15 +1,18 @@
 import { useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileChangedError, PlanChangedError, objectsApi, type EdeImportOptions } from "../api/endpoints";
 import type { CsvImportPlan } from "../api/types";
 import Button from "./Button";
 import Callout from "./Callout";
 import { useConfirm } from "./ConfirmDialog";
-import { Field, Fieldset, Form, FormActions, FormGrid, SettingsColumn } from "./Form";
+import { Field, Fieldset, Form, FormActions, FormGrid } from "./Form";
+import Card from "./Card";
+import WithAside from "./WithAside";
 import { ActionStatus, ErrorBlock } from "./AsyncState";
 import ImportPlan, { importPlanSummary, pastSummary } from "./ImportPlan";
 import PlanLists from "./PlanLists";
 import { plural } from "../utils/text";
+import { cleanupsDroppedText, countOwingCleanup } from "../utils/faultSequence";
 
 type Mode = "merge" | "sync";
 
@@ -67,7 +70,9 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
     mutationFn: ({ f, device, mode: m, texts }: PreviewInputs) =>
       objectsApi.previewCsv(deviceId, f, m, ...edeArgs(texts, device)),
     onSuccess: (result, vars) => {
-      if (current(vars)) setPlan(result);
+      if (!current(vars)) return;
+      setPlan(result);
+      void queryClient.invalidateQueries({ queryKey: ["objects", deviceId] });
     },
     onError: (err, vars) => {
       if (!current(vars)) return;
@@ -129,6 +134,17 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
   // points BACpack can't use, or the wrong device of a file.
   const deletesEverything =
     plan !== null && plan.mode === "sync" && plan.deleted.length > 0 && plan.created.length + plan.updated.length === 0;
+  // The owed controller cleanups a sync's deletes would drop (a changed type is a delete too).
+  const syncDeletes = plan !== null && plan.mode === "sync" && plan.deleted.length > 0;
+  const { data: objects, isFetching: objectsFetching } = useQuery({
+    queryKey: ["objects", deviceId],
+    queryFn: () => objectsApi.list(deviceId),
+    enabled: syncDeletes,
+  });
+  const owedCleanups =
+    syncDeletes && objects && !objectsFetching
+      ? cleanupsDroppedText(countOwingCleanup(objects, plan.deleted), "Importing")
+      : "";
 
   const apply = (current: CsvImportPlan) => {
     const deletes = current.deleted.length;
@@ -138,7 +154,7 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
     }
     ask({
       title: `Import ${file?.name ?? "this file"}?`,
-      body: `It deletes ${plural(deletes, "object")} and ${deletes === 1 ? "its" : "their"} trend history.`,
+      body: `It deletes ${plural(deletes, "object")} and ${deletes === 1 ? "its" : "their"} trend history.${owedCleanups && ` ${owedCleanups}`}`,
       confirmLabel: "Import and delete",
       onConfirm: () => importCsv.mutateAsync(current),
     });
@@ -147,13 +163,15 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
   return (
     <>
       {dialog}
-      <SettingsColumn>
-        <Fieldset legend="Export">
-          <p>
-            <a href={objectsApi.exportCsvUrl(deviceId)}>Download objects as CSV</a>
-          </p>
-        </Fieldset>
-
+      <WithAside
+        aside={
+          <Card title="Export">
+            <p>
+              <a href={objectsApi.exportCsvUrl(deviceId)}>Download objects as CSV</a>
+            </p>
+          </Card>
+        }
+      >
         <Form
           onSubmit={(e) => {
             e.preventDefault();
@@ -161,6 +179,7 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
           }}
         >
           <Fieldset legend="Import">
+            <p className="bp-help">Sequences in a CSV arrive stopped.</p>
             <FormGrid>
               <Field label="CSV file" help="BACpack CSV or EDE points list">
                 <input
@@ -291,6 +310,7 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
                 : plan.deleted.length > 0
                   ? `Importing deletes ${plural(plan.deleted.length, "object")}.`
                   : "Importing deletes no objects."}
+              {owedCleanups && ` ${owedCleanups}`}
             </Callout>
           )}
           {!plan.needs_device && (
@@ -314,7 +334,7 @@ export default function DeviceImportExportTab({ deviceId }: { deviceId: number }
       ) : (
         <ActionStatus action={importCsv} failed="Couldn't import" />
       )}
-      </SettingsColumn>
+      </WithAside>
     </>
   );
 }

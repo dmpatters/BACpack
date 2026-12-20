@@ -14,6 +14,7 @@ from typing import Iterable, Mapping, Optional
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import DatabaseError
 
+from . import fault_sequence
 from .models import BINARY_TYPES, MAX_INSTANCE, MAX_TREND_SAMPLE_CAP, OBJECT_TYPES, BacnetObject, Device
 from .object_references import dangling_references_of, find_dangling_references
 from .objects.calendar_config import validate_calendar_config
@@ -144,6 +145,9 @@ def check_object(row: dict) -> None:
         notify_type=_or_default(row, "trend_notify_type", "event"),
         event_enable=row.get("trend_event_enable"),
     )
+
+    if row.get("fault_sequence") is not None:
+        fault_sequence.check_shape(row["fault_sequence"])
 
     simulation = row.get("simulation")
     if simulation is not None:

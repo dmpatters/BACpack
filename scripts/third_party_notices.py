@@ -42,6 +42,11 @@ WEB_PACKAGES = {
     "swagger-ui-dist": "5.17.14",
 }
 SWAGGER_BUNDLE = "swagger-ui-bundle.js.map"
+# Packages in Swagger UI's published bundle that its tagged lockfile lacks,
+# at the version first recorded: npm's latest would change the notices on
+# every run with nothing changed here.
+NOT_IN_SWAGGER_LOCKFILE = {"stampit": "5.1.0"}
+BUILD_BUNDLE = ROOT / "packaging" / "windows" / "build_bundle.ps1"
 WINSW = ("WinSW", "2.12.0", "MIT", "https://raw.githubusercontent.com/winsw/winsw/v2.12.0/LICENSE.txt")
 
 LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE)([.\-_].*)?$", re.IGNORECASE)
@@ -97,13 +102,26 @@ def _swagger_bundled(swagger_tar: tarfile.TarFile, version: str) -> dict[str, st
         key = m.group(1)
         name = key.rsplit("node_modules/", 1)[1]
         entry = packages.get(key)
-        if entry is None:
-            # The published bundle can carry a package the tagged lockfile
-            # lacks; npm's latest release stands in for its version.
-            entry = json.loads(_get(f"https://registry.npmjs.org/{name}/latest"))
-            print(f"{name}: not in Swagger UI's lockfile, using latest {entry['version']}", file=sys.stderr)
-        found[f"{name}@{entry['version']}"] = entry["version"]
+        if entry is not None:
+            version = entry["version"]
+        elif name in NOT_IN_SWAGGER_LOCKFILE:
+            version = NOT_IN_SWAGGER_LOCKFILE[name]
+        else:
+            sys.exit(f"{name} is in Swagger UI's bundle but not its lockfile: add it to NOT_IN_SWAGGER_LOCKFILE")
+        found[f"{name}@{version}"] = version
     return found
+
+
+def _bundle_python() -> str:
+    """The Windows bundle's Python as major.minor. The licence text comes from
+    the running Python, so it has to be that one."""
+    found = re.search(r"^\$PyVersion = '(\d+\.\d+)\.\d+'", BUILD_BUNDLE.read_text(encoding="utf-8"), re.M)
+    if found is None:
+        sys.exit(f"no $PyVersion in {BUILD_BUNDLE.name}")
+    running = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if running != found.group(1):
+        sys.exit(f"the Windows bundle ships Python {found.group(1)}: run this under it, not {running}")
+    return running
 
 
 def _python_packages() -> list[tuple[str, str, str, list[str]]]:
@@ -134,7 +152,7 @@ def main() -> None:
     entries: list[tuple[str, str, str, list[str], str]] = []  # name, version, licence, texts, group
     for name, version, lic, texts in _python_packages():
         entries.append((name, version, lic, texts, "python"))
-    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    py_ver = _bundle_python()
     py_text = (Path(sys.base_prefix) / "LICENSE.txt").read_text(encoding="utf-8", errors="replace").strip()
     entries.append(("Python", f"{py_ver} (Windows bundle)", "PSF-2.0", [py_text], "windows"))
     entries.append((WINSW[0], WINSW[1], WINSW[2], [_get(WINSW[3]).decode("utf-8").strip()], "windows"))

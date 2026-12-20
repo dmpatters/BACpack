@@ -6,7 +6,7 @@ Protocol Implementation Conformance Statement, laid out per ASHRAE 135 Annex A (
 
 - Vendor: BACpack open-source project. The vendor identifier and vendor name are set per device.
 - Product name: BACpack
-- Product version: 1.0.3
+- Product version: 1.1.0
 - Description: an open-source BACnet/IP server, a device simulator and gateway for testing BAS/BMS clients and integrations.
 - No redundancy or high availability.
 
@@ -214,8 +214,6 @@ Can be created: no. Can be deleted: no.
 
 Can be created: no. Can be deleted: no.
 
-Intrinsic reporting: not supported.
-
 | Property | Writable | Condition |
 |---|---|---|
 | object-identifier | no |  |
@@ -232,6 +230,15 @@ Intrinsic reporting: not supported.
 | priority-array | no |  |
 | relinquish-default | yes |  |
 | current-command-priority | no |  |
+| time-delay | yes | present only when intrinsic reporting is configured |
+| notification-class | yes | present only when intrinsic reporting is configured |
+| feedback-value | no | present only when intrinsic reporting is configured |
+| event-enable | yes | present only when intrinsic reporting is configured |
+| acked-transitions | no | present only when intrinsic reporting is configured |
+| notify-type | yes | present only when intrinsic reporting is configured |
+| event-time-stamps | no | present only when intrinsic reporting is configured |
+| event-detection-enable | yes | present only when intrinsic reporting is configured |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### binary-value
 
@@ -294,8 +301,6 @@ Can be created: no. Can be deleted: no.
 
 Can be created: no. Can be deleted: no.
 
-Intrinsic reporting: not supported.
-
 | Property | Writable | Condition |
 |---|---|---|
 | object-identifier | no |  |
@@ -312,6 +317,15 @@ Intrinsic reporting: not supported.
 | priority-array | no |  |
 | relinquish-default | yes |  |
 | current-command-priority | no |  |
+| time-delay | yes | present only when intrinsic reporting is configured |
+| notification-class | yes | present only when intrinsic reporting is configured |
+| feedback-value | no | present only when intrinsic reporting is configured |
+| event-enable | yes | present only when intrinsic reporting is configured |
+| acked-transitions | no | present only when intrinsic reporting is configured |
+| notify-type | yes | present only when intrinsic reporting is configured |
+| event-time-stamps | no | present only when intrinsic reporting is configured |
+| event-detection-enable | yes | present only when intrinsic reporting is configured |
+| time-delay-normal | yes | present only when intrinsic reporting is configured; absent until set (otherwise Time_Delay applies to both transitions; a write sets it) |
 
 ### multi-state-value
 

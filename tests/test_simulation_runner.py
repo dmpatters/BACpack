@@ -503,3 +503,41 @@ def test_runner_logs_under_the_simulation_name():
     from bacpack import simulation_runner
 
     assert simulation_runner.logger.name == "bacpack.simulation"
+
+
+@pytest.mark.asyncio
+async def test_a_simulator_rewrites_after_the_cover_is_lifted(session_factory):
+    from bacpack import fault_cover
+
+    object_id = _add(session_factory, object_type="analog-value", instance_number=1, name="AV-1", simulation=_SQUARE)
+    app = _app(session_factory)
+    live = _live(app, "analog-value")
+    clock = _Clock(1000.0)
+    runner = _runner(session_factory, app, clock)
+    await runner.tick()  # high: 20
+    assert to_jsonable(live.priorityArray[9]) == 20.0
+
+    fault_cover.cover(object_id)
+    for t in (1001.0, 1060.0, 1061.0):  # low, then the cover swallows each write
+        clock.t = t
+        await runner.tick()
+    live.priorityArray[9] = live.priorityArray[9].__class__(null=())  # what a sequence leaves behind
+    fault_cover.uncover(object_id)
+    clock.t = 1062.0
+    await runner.tick()
+
+    assert to_jsonable(live.priorityArray[9]) == 10.0
+    assert fault_cover.get(object_id) is None
+
+
+@pytest.mark.asyncio
+async def test_a_paused_simulator_writes_nothing(session_factory):
+    from bacpack import fault_cover
+
+    object_id = _add(session_factory, object_type="analog-value", instance_number=1, name="AV-1", simulation=_SQUARE)
+    app = _app(session_factory)
+    live = _live(app, "analog-value")
+    fault_cover.cover(object_id)
+    await _runner(session_factory, app, _Clock(1000.0)).tick()
+    assert live.priorityArray[9].null is not None
+    assert fault_cover.get(object_id).last_driver == (True, 20.0)

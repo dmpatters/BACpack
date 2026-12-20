@@ -2,13 +2,16 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import About from "./About";
-import { capabilitiesApi } from "../api/endpoints";
-import type { Capabilities } from "../api/types";
+import { capabilitiesApi, settingsApi, versionApi } from "../api/endpoints";
+import { inAside, inMain } from "../testing/layout";
+import type { Capabilities, VersionInfo } from "../api/types";
 
 vi.mock("../api/endpoints", () => ({
   capabilitiesApi: { get: vi.fn() },
+  versionApi: { get: vi.fn() },
+  settingsApi: { update: vi.fn() },
   diagnosticsApi: { downloadUrl: (real: boolean) => `/api/diagnostics/download?real_values=${real}` },
 }));
 
@@ -127,6 +130,22 @@ describe("About", () => {
     expect(within(types).getAllByRole("row")).toHaveLength(3);
   });
 
+  // Status, Direction and Identifier start at the same place, and each table
+  // opens with a sub-heading of one style, so they read as one block.
+  it("lines up the capability tables' columns and headings", async () => {
+    vi.mocked(capabilitiesApi.get).mockResolvedValue(capabilities);
+    renderAbout();
+    const cols = (name: string) =>
+      Array.from(screen.getByRole("table", { name }).querySelectorAll("colgroup > col")).map((c) => c.className);
+    await screen.findByRole("table", { name: "Object types" });
+    expect(cols("B-BC requirements").slice(0, 2)).toEqual(["bp-caps-col--bibb", "bp-caps-col--title"]);
+    expect(cols("Services").slice(0, 2)).toEqual(["bp-caps-col--service", "bp-caps-col--kind"]);
+    expect(cols("Object types")[0]).toBe("bp-caps-col--type");
+    for (const name of [/B-BC requirements met/, "Services", "Object types"]) {
+      expect(screen.getByRole("heading", { level: 3, name })).toHaveClass("bp-section-title");
+    }
+  });
+
   it("points to the Security page for the login, not off by default", async () => {
     vi.mocked(capabilitiesApi.get).mockResolvedValue(capabilities);
     renderAbout();
@@ -232,5 +251,100 @@ describe("About", () => {
     await user.click(box);
     expect(link).toHaveAttribute("href", "/api/diagnostics/download?real_values=false");
     expect(box).toHaveAccessibleDescription(/replaced with stand-ins/);
+  });
+});
+
+const baseVersion: VersionInfo = {
+  version: "1.0.3",
+  service: false,
+  latest_version: null,
+  release_url: null,
+  update_check: true,
+};
+
+describe("About update check", () => {
+  beforeEach(() => {
+    vi.mocked(capabilitiesApi.get).mockResolvedValue(capabilities);
+    vi.mocked(versionApi.get).mockResolvedValue(baseVersion);
+    vi.mocked(settingsApi.update).mockReset();
+  });
+
+  it("links the release notes when a newer release is known", async () => {
+    vi.mocked(versionApi.get).mockResolvedValue({
+      ...baseVersion,
+      latest_version: "1.1.0",
+      release_url: "https://github.com/dmpatters/BACpack/releases/tag/v1.1.0",
+    });
+    renderAbout();
+    const facts = screen.getByTestId("about-facts");
+    await waitFor(() => expect(facts).toHaveTextContent("1.1.0"));
+    expect(within(facts).getByRole("link", { name: "Release notes" })).toHaveAttribute(
+      "href",
+      "https://github.com/dmpatters/BACpack/releases/tag/v1.1.0"
+    );
+  });
+
+  it("says This version once a check succeeded and nothing newer is known", async () => {
+    vi.mocked(versionApi.get).mockResolvedValue({ ...baseVersion, update_checked_at: "2026-12-19T08:30:00+00:00" });
+    renderAbout();
+    await waitFor(() => expect(screen.getByTestId("about-facts")).toHaveTextContent("This version"));
+  });
+
+  it("says Not checked yet while no check has succeeded", async () => {
+    renderAbout();
+    await waitFor(() => expect(screen.getByTestId("about-facts")).toHaveTextContent("Not checked yet"));
+    expect(screen.getByTestId("about-facts")).not.toHaveTextContent("This version");
+  });
+
+  it("says what the request sends beside the switch", async () => {
+    renderAbout();
+    const box = await screen.findByRole("checkbox", { name: "Check for new releases" });
+    expect(box).toHaveAccessibleDescription(/GitHub sees this server's IP address and version/);
+  });
+
+  it("shows the error when the switch can't be saved", async () => {
+    vi.mocked(settingsApi.update).mockRejectedValue(new Error("database is locked"));
+    renderAbout();
+    const box = await screen.findByRole("checkbox", { name: "Check for new releases" });
+    await waitFor(() => expect(box).toBeChecked());
+    await userEvent.click(box);
+    expect(await screen.findByText(/database is locked/)).toBeInTheDocument();
+  });
+
+  it("says Not checked when the check is off", async () => {
+    vi.mocked(versionApi.get).mockResolvedValue({ ...baseVersion, update_check: false });
+    renderAbout();
+    await waitFor(() => expect(screen.getByTestId("about-facts")).toHaveTextContent("Not checked"));
+    expect(screen.getByRole("checkbox", { name: "Check for new releases" })).not.toBeChecked();
+  });
+
+  it("saves the switch on change and refetches the version", async () => {
+    vi.mocked(settingsApi.update).mockResolvedValue({} as never);
+    renderAbout();
+    const box = await screen.findByRole("checkbox", { name: "Check for new releases" });
+    await waitFor(() => expect(box).toBeChecked());
+    const before = vi.mocked(versionApi.get).mock.calls.length;
+    await userEvent.click(box);
+    await waitFor(() => expect(settingsApi.update).toHaveBeenCalledWith({ update_check_enabled: false }));
+    await waitFor(() => expect(vi.mocked(versionApi.get).mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+describe("About layout", () => {
+  it("puts the capabilities in main, and the BACpack facts and Diagnostics in the right-hand column", async () => {
+    vi.mocked(capabilitiesApi.get).mockResolvedValue(capabilities);
+    renderAbout();
+    const capabilitiesSection = (await screen.findByRole("heading", { name: "BACnet capabilities" })).closest("section") as HTMLElement;
+    expect(inMain(capabilitiesSection)).toBe(true);
+    expect(inAside(screen.getByTestId("about-facts"))).toBe(true);
+    expect(inAside(screen.getByRole("region", { name: "Diagnostics" }))).toBe(true);
+    expect(inAside(capabilitiesSection)).toBe(false);
+  });
+
+  it("keeps the right-hand column while the capabilities load", () => {
+    vi.mocked(capabilitiesApi.get).mockReturnValue(new Promise(() => {}));
+    renderAbout();
+    expect(inAside(screen.getByTestId("about-facts"))).toBe(true);
+    expect(inAside(screen.getByRole("region", { name: "Diagnostics" }))).toBe(true);
   });
 });

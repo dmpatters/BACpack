@@ -125,11 +125,17 @@ def _configure(client) -> dict:
     ids["av_read"] = _obj(client, AHU, "analog-value", 2, "Remote Read", units="percent")["id"]
     ids["av_write"] = _obj(client, AHU, "analog-value", 3, "Remote Write", units="percent")["id"]
     _obj(client, AHU, "binary-input", 1, "Filter Status", active_text="Dirty", inactive_text="Clean")
-    _obj(client, AHU, "binary-output", 1, "Fan", relinquish_default="inactive", out_of_service_default=True)
+    _obj(client, AHU, "binary-output", 1, "Fan", relinquish_default="inactive", out_of_service_default=True,
+         alarming_enabled=True, notification_class_instance=1, alarm_value=True,
+         fault_sequence={"loop": True, "start_offset_s": 0, "target": "local", "steps": [
+             {"state": "normal", "seconds": 30}, {"state": "alarm", "seconds": 10},
+             {"state": "fault", "seconds": 5, "reliability": "no-sensor"},
+         ]})
     _obj(client, AHU, "binary-value", 1, "Occupied", alarming_enabled=True, notification_class_instance=1,
          alarm_value=True)
     _obj(client, AHU, "multi-state-input", 1, "Mode", state_text=["Off", "Heat", "Cool"])
-    _obj(client, AHU, "multi-state-output", 1, "Speed", state_text=["Low", "Medium", "High"], relinquish_default="1")
+    _obj(client, AHU, "multi-state-output", 1, "Speed", state_text=["Low", "Medium", "High"], relinquish_default="1",
+         alarming_enabled=True, notification_class_instance=1, alarm_values=[3])
     _obj(client, AHU, "multi-state-value", 1, "Season", state_text=["Winter", "Summer"], start_value="2")
     _obj(client, AHU, "calendar", 1, "Holidays",
          date_list=[{"kind": "date", "year": "*", "month": 12, "day": 25},

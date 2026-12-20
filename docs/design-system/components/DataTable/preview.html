@@ -9,38 +9,40 @@
       <thead>
         <tr>
           <th class="bp-cell-check"><input type="checkbox" aria-label="Select all"></th>
-          <th>Type:instance</th><th>Name</th><th>Description</th><th>Units</th><th>Flags</th><th class="bp-cell-actions">Actions</th>
+          <th>Type:instance</th><th>Name</th><th>Description</th><th>Units</th>
+          <th class="bp-cell-flag" title="BACnet writable">W</th><th class="bp-cell-flag" title="Trended">T</th><th class="bp-cell-flag" title="Alarming">A</th><th class="bp-cell-flag" title="Out of service by default">O</th><th class="bp-cell-flag" title="Simulated">S</th><th class="bp-cell-flag" title="Fault sequence">F</th>
+          <th class="bp-cell-actions">Actions</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td class="bp-cell-check"><input type="checkbox" aria-label="Select AI-1"></td>
           <td class="bp-cell-id">analog-input:1</td><td>AI-1</td><td>Simulated analog input 67</td><td>degreesFahrenheit</td>
-          <td><span class="bp-flags"><span class="bp-flag" title="Writable">W</span><span class="bp-flag" title="Trended">T</span></span></td>
+          <td class="bp-cell-flag"><span class="bp-flag" title="BACnet writable">W</span></td><td class="bp-cell-flag"><span class="bp-flag" title="Trended">T</span></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"><span class="bp-flag" title="Fault sequence">F</span></td>
           <td class="bp-cell-actions"><a href="#">Edit</a><button class="bp-btn bp-btn--sm bp-btn--delete" type="button">Delete</button></td>
         </tr>
         <tr data-selected>
           <td class="bp-cell-check"><input type="checkbox" checked aria-label="Select AO-1"></td>
           <td class="bp-cell-id">analog-output:1</td><td>AO-1</td><td>Playing with this</td><td>percent</td>
-          <td><span class="bp-flags"><span class="bp-flag" title="Writable">W</span><span class="bp-flag" title="Trended">T</span><span class="bp-flag" title="Alarming">A</span></span></td>
+          <td class="bp-cell-flag"><span class="bp-flag" title="BACnet writable">W</span></td><td class="bp-cell-flag"><span class="bp-flag" title="Trended">T</span></td><td class="bp-cell-flag"><span class="bp-flag" title="Alarming">A</span></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td>
           <td class="bp-cell-actions"><a href="#">Edit</a><button class="bp-btn bp-btn--sm bp-btn--delete" type="button">Delete</button></td>
         </tr>
         <tr>
           <td class="bp-cell-check"><input type="checkbox" aria-label="Select OAT"></td>
           <td class="bp-cell-id">analog-input:1</td><td>OAT</td><td>OutdoorTemperature</td><td>degreesFahrenheit</td>
-          <td><span class="bp-flags"><span class="bp-flag" title="Writable">W</span><span class="bp-flag" title="Trended">T</span><span class="bp-flag" title="Simulated">S</span></span></td>
+          <td class="bp-cell-flag"><span class="bp-flag" title="BACnet writable">W</span></td><td class="bp-cell-flag"><span class="bp-flag" title="Trended">T</span></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"><span class="bp-flag" title="Simulated">S</span></td><td class="bp-cell-flag"></td>
           <td class="bp-cell-actions"><a href="#">Edit</a><button class="bp-btn bp-btn--sm bp-btn--delete" type="button">Delete</button></td>
         </tr>
         <tr>
           <td class="bp-cell-check"><input type="checkbox" aria-label="Select HEAT_COOL"></td>
           <td class="bp-cell-id">binary-value:1</td><td>HEAT_COOL</td><td>HeatCoolMode</td><td class="bp-muted">&mdash;</td>
-          <td><span class="bp-flags"><span class="bp-flag" title="Writable">W</span></span></td>
+          <td class="bp-cell-flag"><span class="bp-flag" title="BACnet writable">W</span></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td>
           <td class="bp-cell-actions"><a href="#">Edit</a><button class="bp-btn bp-btn--sm bp-btn--delete" type="button">Delete</button></td>
         </tr>
         <tr>
           <td class="bp-cell-check"><input type="checkbox" aria-label="Select OCC_SCHEDULE"></td>
           <td class="bp-cell-id">schedule:1</td><td>OCC_SCHEDULE</td><td>DailyOccupancySchedule</td><td class="bp-muted">&mdash;</td>
-          <td><span class="bp-flags"><span class="bp-flag" title="Writable">W</span></span></td>
+          <td class="bp-cell-flag"><span class="bp-flag" title="BACnet writable">W</span></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td><td class="bp-cell-flag"></td>
           <td class="bp-cell-actions"><a href="#">Edit</a><button class="bp-btn bp-btn--sm bp-btn--delete" type="button">Delete</button></td>
         </tr>
       </tbody>

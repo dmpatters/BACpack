@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { objectsApi } from "../api/endpoints";
-import type { BacnetObjectDTO, CalendarEntry, ScheduleValueType } from "../api/types";
+import { faultSequenceApi, objectsApi } from "../api/endpoints";
+import type { BacnetObjectDTO, CalendarEntry, FaultSequence, ScheduleValueType } from "../api/types";
 import { MAX_TREND_SAMPLE_CAP, OBJECT_TYPES } from "../constants";
 import Banner, { LoadError, errorMessage, type Notice } from "./Banner";
 import ObjectRow from "./ObjectRow";
+import { FlagHeaders } from "./FlagChips";
 import BulkEditPanel from "./BulkEditPanel";
 import BulkSimulatePanel from "./BulkSimulatePanel";
+import BulkFaultInjectionPanel from "./BulkFaultInjectionPanel";
 import { commonFamily } from "../utils/simulation";
 import { isMultiState } from "../utils/objectForm";
 import StateEditor from "./StateEditor";
@@ -45,12 +47,15 @@ const SORT_KEYS: Record<ObjectSortKey, (o: BacnetObjectDTO) => string> = {
   name: (o) => o.name,
 };
 
+const CLEANUP_OWED =
+  "A fault sequence still owes a cleanup here. Deleting drops it, and the controller stays held at the sequence's value.";
+
 export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<Notice>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   // One panel at a time; each keeps its draft while hidden (SidePanel).
-  const [panel, setPanel] = useState<"add" | "edit" | "simulate" | null>(null);
+  const [panel, setPanel] = useState<"add" | "edit" | "simulate" | "fault" | null>(null);
   // Simulate's draft belongs to a value family; it stays across a selection
   // that is momentarily empty.
   const simulateFamily = useRef("none");
@@ -105,6 +110,44 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
     },
   });
 
+  // Sequences are saved on every selected object (staggered), then started
+  // one by one: a start that fails is named, the others still run.
+  const applyFault = useMutation({
+    mutationFn: async ({ seq, stagger }: { seq: FaultSequence; stagger: { seconds: number; mode: "even" | "random" } }) => {
+      const ids = [...selected];
+      await objectsApi.batchUpdate(
+        deviceId,
+        ids,
+        { fault_sequence: seq },
+        { staggerSeconds: stagger.seconds, staggerMode: stagger.mode }
+      );
+      const failed: string[] = [];
+      const failedIds: number[] = [];
+      for (const id of ids) {
+        try {
+          await faultSequenceApi.start(deviceId, id);
+        } catch (err) {
+          failed.push(`${objects.find((o) => o.id === id)?.name ?? id} (${errorMessage(err)})`);
+          failedIds.push(id);
+        }
+      }
+      return { count: ids.length, failed, failedIds };
+    },
+    onSuccess: ({ count, failed, failedIds }) => {
+      invalidateObjects();
+      // The objects that didn't start stay selected, to try again.
+      setSelected(new Set(failedIds));
+      setPanel(null);
+      setApplied((n) => n + 1);
+      setNotice(
+        failed.length === 0
+          ? { type: "ok", message: `started a fault sequence on ${plural(count, "object")}` }
+          : { type: "error", message: `Saved the sequence, but couldn't start it on: ${failed.join(", ")}` }
+      );
+    },
+    onError: (err) => setNotice({ type: "error", message: errorMessage(err) }),
+  });
+
   const batchDelete = useMutation({
     mutationFn: () => objectsApi.batchDelete(deviceId, [...selected]),
     onSuccess: (result) => {
@@ -154,6 +197,7 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
             {obj.object_type}:{obj.instance_number}
           </strong>{" "}
           and its trend history.
+          {obj.fault_sequence_status?.cleanup_pending && ` ${CLEANUP_OWED}`}
         </>
       ),
       confirmLabel: "Delete object",
@@ -165,7 +209,9 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
     const n = selected.size;
     ask({
       title: `Delete ${n} ${n === 1 ? "object" : "objects"}?`,
-      body: "This removes them and their trend history.",
+      body: objects.some((o) => selected.has(o.id) && o.fault_sequence_status?.cleanup_pending)
+        ? `This removes them and their trend history. ${CLEANUP_OWED}`
+        : "This removes them and their trend history.",
       confirmLabel: n === 1 ? "Delete object" : "Delete objects",
       onConfirm: () => batchDelete.mutateAsync(),
     });
@@ -225,6 +271,9 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
               <Button small type="button" aria-haspopup="dialog" onClick={() => setPanel("simulate")}>
                 Simulate selected
               </Button>
+              <Button small type="button" aria-haspopup="dialog" onClick={() => setPanel("fault")}>
+                Fault Injection on selected
+              </Button>
               <Button
                 small
                 type="button"
@@ -264,6 +313,21 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
         />
       </SidePanel>
 
+      <SidePanel
+        open={panel === "fault"}
+        title={bulkTitle("Fault Injection", selected.size)}
+        onClose={() => setPanel(null)}
+      >
+        <BulkFaultInjectionPanel
+          key={applied}
+          objectTypes={selectedTypes}
+          selectedCount={selected.size}
+          applying={applyFault.isPending}
+          onApply={(seq, stagger) => applyFault.mutate({ seq, stagger })}
+          onCancel={() => setPanel(null)}
+        />
+      </SidePanel>
+
       {objectsError ? (
         <LoadError what="objects" error={objectsError} onRetry={() => refetchObjects()} />
       ) : objectsPending ? (
@@ -292,7 +356,7 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
               <SortHeader label="Name" sortKey="name" sort={sort} onSort={toggle} />
               <th>Description</th>
               <th>Units</th>
-              <th>Flags</th>
+              <FlagHeaders />
               <th className="bp-cell-actions">
                 <span className="bp-muted">Actions</span>
               </th>
@@ -320,10 +384,11 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
 
 // "Edit 3 objects at once", "Edit 1 object": the panel follows the selection,
 // which can change while it is open.
-function bulkTitle(verb: "Edit" | "Simulate", count: number): string {
+function bulkTitle(verb: "Edit" | "Simulate" | "Fault Injection", count: number): string {
   if (count === 0) return "No objects selected";
-  if (count === 1) return `${verb} 1 object`;
-  return verb === "Edit" ? `Edit ${count} objects at once` : `Simulate ${count} objects`;
+  const lead = verb === "Fault Injection" ? "Fault Injection on" : verb;
+  if (count === 1) return `${lead} 1 object`;
+  return verb === "Edit" ? `Edit ${count} objects at once` : `${lead} ${count} objects`;
 }
 
 // Next free instance number for `type` -- one past the highest instance

@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable, Optional, Tuple
 
 from bacpypes3.primitivedata import ObjectType, PropertyIdentifier
 
-from . import bacpypes3_compat
+from . import bacpypes3_compat, fault_sequence
 from .models import OBJECT_TYPES
 from .point_config import list_engineering_units
 
@@ -187,6 +187,27 @@ def _simulation(value):
     return out
 
 
+def _fault_sequence(value):
+    """A fault sequence's step states, target and fault reasons in canonical spelling."""
+    if not isinstance(value, dict):
+        return value
+    out = dict(value)
+    if "target" in out:
+        out["target"] = canonical(out["target"], fault_sequence.TARGETS)
+    if isinstance(out.get("steps"), list):
+        steps = []
+        for step in out["steps"]:
+            if isinstance(step, dict):
+                step = dict(step)
+                if "state" in step:
+                    step["state"] = canonical(step["state"], fault_sequence.STATES)
+                if "reliability" in step:
+                    step["reliability"] = canonical(step["reliability"], fault_sequence.ALL_RELIABILITY)
+            steps.append(step)
+        out["steps"] = steps
+    return out
+
+
 def _recipients(entries: Any) -> Any:
     """A Recipient_List entry's recipient kind in canonical spelling."""
     if not isinstance(entries, list):
@@ -221,6 +242,7 @@ _FIELDS: Tuple[Tuple[str, Callable[[Any], Any]], ...] = (
     ("date_list", _entries),
     ("schedule_write_targets", _targets),
     ("simulation", _simulation),
+    ("fault_sequence", _fault_sequence),
     ("notification_recipient_list", _recipients),
 )
 

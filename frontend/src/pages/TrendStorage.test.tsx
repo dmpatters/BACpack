@@ -7,7 +7,7 @@ import TrendStorage from "./TrendStorage";
 import { LeaveGuard, UnsavedChangesProvider } from "../components/UnsavedChanges";
 import { expectNamedControls } from "../testing/controls";
 import { settingsApi, trendStorageApi } from "../api/endpoints";
-import { inSettingsColumn } from "../testing/columns";
+import { inAside, inMain } from "../testing/layout";
 
 vi.mock("../api/endpoints", () => ({
   settingsApi: { get: vi.fn(), update: vi.fn() },
@@ -198,9 +198,12 @@ it("refetches storage while pruning and stops after", async () => {
   }
 });
 
-it("puts the retention form in the centred settings column, with the meter and table at full width", async () => {
+it("puts the retention form in main and the meter in the right-hand column, under a full-width table", async () => {
   vi.mocked(settingsApi.get).mockResolvedValue({ trend_retention_days: null, trend_soft_limit_mb: null } as never);
-  vi.mocked(trendStorageApi.get).mockResolvedValue({ ...STORAGE, trends: [] });
+  vi.mocked(trendStorageApi.get).mockResolvedValue({
+    ...STORAGE,
+    trends: [{ device_id: 599001, object_id: 1, object_name: "Small", sample_count: 10, bytes_estimate: MB, sample_cap: 100 }],
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -210,8 +213,10 @@ it("puts the retention form in the centred settings column, with the meter and t
     </QueryClientProvider>
   );
   const retention = await screen.findByRole("group", { name: "Retention" });
-  expect(inSettingsColumn(retention)).toBe(true);
-  expect(inSettingsColumn(screen.getByRole("meter", { name: "Trend data" }))).toBe(false);
+  expect(inMain(retention)).toBe(true);
+  expect(inAside(screen.getByRole("meter", { name: "Trend data" }))).toBe(true);
+  expect(inAside(screen.getByRole("table", { name: "Trend storage by object" }))).toBe(false);
+  expect(inMain(screen.getByRole("table", { name: "Trend storage by object" }))).toBe(false);
 });
 
 it("keeps text typed after Save when the settings refetch lands, and stays dirty", async () => {

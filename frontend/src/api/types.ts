@@ -143,6 +143,52 @@ export interface Simulation {
   [setting: string]: string | number | number[];
 }
 
+export type FaultState = "normal" | "high-alarm" | "low-alarm" | "alarm" | "fault" | "value";
+
+export interface FaultStep {
+  state: FaultState;
+  seconds: number;
+  // A fault step only.
+  reliability?: string;
+  // A value step; a multi-state alarm step may name the alarm state number.
+  value?: number | string;
+}
+
+export interface FaultSequence {
+  loop: boolean;
+  start_offset_s: number;
+  target: "local" | "controller";
+  steps: FaultStep[];
+}
+
+export interface FaultRefusal {
+  at: string;
+  step: number | null;
+  what: string;
+  error: string;
+}
+
+// Null on an object with no sequence and no cleanup owed.
+export interface FaultSequenceStatus {
+  running: boolean;
+  dormant: boolean;
+  // 1-based; null while not running.
+  step: number | null;
+  step_started_at: string | null;
+  // Seconds the step has run, counted on the host clock (a device clock change doesn't move it); null while no step plays.
+  step_elapsed_s: number | null;
+  stopped_reason: "stopped" | "ended" | "dormant" | "removed" | "proxy-removed" | "restored" | null;
+  waiting: "out-of-service" | "controller" | null;
+  last_refused: FaultRefusal | null;
+  cleanup_pending: boolean;
+  misfits: string[];
+  warnings: string[];
+  // The point has a connector mapping to a real controller.
+  proxy: boolean;
+  proxy_address: string | null;
+  proxy_point: string | null;
+}
+
 export interface BacnetObjectDTO {
   id: number;
   device_id: number;
@@ -190,6 +236,10 @@ export interface BacnetObjectDTO {
   // The connector whose read mapping feeds this object; null if none.
   fed_by_connector_id?: number | null;
   simulation?: Simulation | null;
+  fault_sequence?: FaultSequence | null;
+  fault_sequence_status?: FaultSequenceStatus | null;
+  // The real controller point a proxy mapping reaches; set with or without a sequence.
+  fault_sequence_proxy?: { address: string | null; point: string | null } | null;
   fed_by_connector_name?: string | null;
   // Present (default 14) on every object regardless of type -- the DB
   // column has no per-type default, only schedule objects act on it.
@@ -452,6 +502,7 @@ export interface NetworkSettingsDTO {
   bind_address: string | null;
   trend_retention_days: number | null;
   trend_soft_limit_mb: number | null;
+  update_check_enabled?: boolean;
 }
 
 export type LoginMode = "login" | "none" | null;
@@ -473,6 +524,12 @@ export interface VersionInfo {
   version: string;
   service: boolean;
   listen_address?: string | null;
+  // Set only when the check is on and a newer release was found.
+  latest_version?: string | null;
+  release_url?: string | null;
+  update_check?: boolean;
+  // When a check last succeeded; null until one has.
+  update_checked_at?: string | null;
 }
 
 export interface WebCertificate {
@@ -593,8 +650,17 @@ export interface ConfigSyncPlan {
   // Per connector: the password, token and header values it still needs.
   needs_credentials: Record<string, string[]>;
   settings_changed: boolean;
+  // Only when the file has a running_sequences key: what starting them would do.
+  sequences_in_file?: SequencesInFile;
+  // Dry run only: the deleted objects that still owe a controller cleanup.
+  cleanups_owed?: number;
   // Dry run only: sent back on Apply, which refuses if the plan changed.
   plan_digest?: string;
+}
+
+export interface SequencesInFile {
+  running: number;
+  to_controller: number;
 }
 
 // GET /api/capabilities -- see bacpack.capabilities.

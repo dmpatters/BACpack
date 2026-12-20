@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ... import object_config
+from ... import fault_sequence, object_config
 from ...models import BacnetObject, ConnectorMapping, Device
 from ...object_references import find_references_to
 from ...simulation import normalize_simulation
@@ -22,6 +22,28 @@ def check_object_or_400(row: dict, prefix: str = "") -> None:
         object_config.check_object(row)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"{prefix}{exc}") from exc
+
+
+def normalized_fault_sequence(
+    row: dict, *, set_by_request: bool, prefix: str = "", saved: Optional[dict] = None
+) -> Optional[dict]:
+    """The sequence to store (every key present), or None for none. Whether
+    it fits the point is checked only where a request sets it, and only when
+    it differs from the `saved` one: a later change to the point never
+    refuses a save of the sequence already there."""
+    seq = row.get("fault_sequence")
+    if seq is None:
+        return None
+    if not set_by_request:
+        return seq
+    normalized = fault_sequence.normalize(seq)
+    if saved is not None and fault_sequence.normalize(saved) == normalized:
+        return normalized
+    try:
+        fault_sequence.check_fit(row["object_type"], row, normalized)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"{prefix}fault_sequence: {exc}") from exc
+    return normalized
 
 
 def check_device_or_409(

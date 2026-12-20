@@ -12,6 +12,7 @@ import { CheckField, Field, Fieldset, Form, FormActions, FormGrid, useSubmitProb
 import { ActionStatus, ErrorBlock } from "../AsyncState";
 import { differs, useDraft, useUnsavedChanges } from "../UnsavedChanges";
 import UnitCombobox from "../UnitCombobox";
+import ObjectTabLayout from "../ObjectTabLayout";
 
 export default function GeneralTab({
   deviceId,
@@ -42,6 +43,7 @@ export default function GeneralTab({
   const problem = useSubmitProblem(multiState ? editedStateProblem(form.stateText, baseline.stateText) : null);
 
   return (
+    <ObjectTabLayout>
     <Form
       onSubmit={(e) => {
         e.preventDefault();
@@ -175,5 +177,6 @@ export default function GeneralTab({
         hideDone={dirty}
       />
     </Form>
+    </ObjectTabLayout>
   );
 }

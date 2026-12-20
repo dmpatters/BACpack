@@ -49,14 +49,17 @@
   .bp-fieldset:not(.bp-form .bp-fieldset, .bp-fieldset .bp-fieldset) {
     margin-block: var(--space-5);
   }
+  /* About's capability tables: Status, Direction and Identifier all start
+     at 75%, where Direction does. */
+  .bp-caps-col--bibb { width: 15%; }
+  .bp-caps-col--title { width: 60%; }
+  .bp-caps-col--service { width: 60%; }
+  .bp-caps-col--kind { width: 15%; }
+  .bp-caps-col--type { width: 75%; }
   /* Stale live values: the controlling slot stops looking current too. */
   .bp-prio-col--stale .bp-prio-col__row[aria-current="true"] {
     background: var(--surface);
     border-color: var(--border);
     color: var(--text-muted);
-  }
-  /* A fieldset holding its form, or standing alone, stops where a form does. */
-  .bp-fieldset:not(.bp-form .bp-fieldset, .bp-fieldset .bp-fieldset) {
-    max-width: var(--form-max);
   }
 }

@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { formatUtc, formatUtcBare, formatUtcTime } from "./time";
+import { formatUtc, formatUtcBare, formatUtcTime, parseUtc } from "./time";
+
+describe("parseUtc", () => {
+  const base = Date.UTC(2026, 10, 27, 14, 3, 7);
+
+  it("reads the microseconds the server sends", () => {
+    expect(parseUtc("2026-11-27T14:03:07.123456+00:00")).toBe(base + 123);
+    expect(parseUtc("2026-11-27T14:03:07.123456Z")).toBe(base + 123);
+  });
+
+  it("treats a timestamp with no zone as UTC and converts other offsets", () => {
+    expect(parseUtc("2026-11-27T14:03:07.5")).toBe(base + 500);
+    expect(parseUtc("2026-11-27T09:03:07-05:00")).toBe(base);
+  });
+
+  it("gives NaN for text that is not a time", () => {
+    expect(parseUtc("soon")).toBeNaN();
+  });
+});
 
 describe("formatUtcTime", () => {
   it("gives the time of day in UTC", () => {

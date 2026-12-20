@@ -1,18 +1,18 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { CheckField, Field, Fieldset, Form, FormActions, FormGrid, Segmented, SettingsColumn } from "./Form";
+import { CheckField, Field, Fieldset, Form, FormActions, FormGrid, NarrowColumn, Segmented } from "./Form";
 import { expectNamedControls } from "../testing/controls";
 
-describe("SettingsColumn", () => {
-  it("holds its panels in the one settings column", () => {
+describe("NarrowColumn", () => {
+  it("holds its panels in the one narrow column", () => {
     const { container } = render(
-      <SettingsColumn>
+      <NarrowColumn>
         <Fieldset legend="One">a</Fieldset>
         <Fieldset legend="Two">b</Fieldset>
-      </SettingsColumn>
+      </NarrowColumn>
     );
-    const column = container.querySelector(".bp-settings");
+    const column = container.querySelector(".bp-narrow");
     expect(column).not.toBeNull();
     expect(column?.querySelectorAll("fieldset")).toHaveLength(2);
   });

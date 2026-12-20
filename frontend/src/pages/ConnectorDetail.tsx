@@ -16,7 +16,9 @@ import VerifyTlsField from "../components/VerifyTlsField";
 import HeadersEditor, { headersBody, savedHeaderRows } from "../components/HeadersEditor";
 import ConnectorHealthPill from "../components/ConnectorHealth";
 import Button from "../components/Button";
+import Card from "../components/Card";
 import PageHeader from "../components/PageHeader";
+import WithAside from "../components/WithAside";
 import UrlText from "../components/UrlText";
 import SidePanel from "../components/SidePanel";
 import Callout from "../components/Callout";
@@ -31,6 +33,7 @@ import { useDeviceLives } from "../utils/useLiveState";
 import { urlClearsCredentials } from "../utils/credentialsFollow";
 import TableToolbar, { TOOLBAR_MIN_ROWS, countText, toolbarSearch } from "../components/TableToolbar";
 import { parseId } from "../utils/ids";
+import { formatUtc } from "../utils/time";
 import { matchesSearch, sortRows, useSort } from "../utils/tableSort";
 
 // The JSON path picker's live preview is deliberately independent of the
@@ -232,41 +235,56 @@ export default function ConnectorDetail() {
       <PageHeader
         title={connector.name}
         sub={<UrlText url={connector.url} />}
-        actions={
-          <Button
-            variant="danger"
-            onClick={() =>
-              ask({
-                title: `Delete ${connector.name}?`,
-                body: `This removes the connector and its ${mappings.length} ${mappings.length === 1 ? "mapping" : "mappings"}.`,
-                confirmLabel: "Delete connector",
-                onConfirm: () => deleteConnector.mutateAsync(),
-              })
-            }
-          >
-            Delete connector
-          </Button>
-        }
       />
       <Banner notice={notice} />
       {dialog}
 
-      <p>
-        <ConnectorHealthPill status={s} enabled={connector.enabled} />
-        {s?.last_error && <> {s.last_error}</>}
-        {readErrorCount > 0 && (
+      <WithAside
+        aside={
           <>
-            {" "}
-            · {readErrorCount} {readErrorCount === 1 ? "mapping has" : "mappings have"} a read error, shown below
+            <Card title="Status">
+              <p>
+                <ConnectorHealthPill status={s} enabled={connector.enabled} />
+                {s?.last_error && <> {s.last_error}</>}
+                {readErrorCount > 0 && (
+                  <>
+                    {" "}
+                    · {readErrorCount} {readErrorCount === 1 ? "mapping has" : "mappings have"} a read error, shown below
+                  </>
+                )}
+              </p>
+              <dl className="bp-facts">
+                <dt>Last poll</dt>
+                <dd>{s?.last_poll_at ? formatUtc(s.last_poll_at) : "Not yet"}</dd>
+                <dt>Mappings</dt>
+                <dd>{mappings.length}</dd>
+              </dl>
+            </Card>
+            <Card title="Delete">
+              <p className="bp-help">Removes the connector and its mappings.</p>
+              <Button
+                variant="danger"
+                onClick={() =>
+                  ask({
+                    title: `Delete ${connector.name}?`,
+                    body: `This removes the connector and its ${mappings.length} ${mappings.length === 1 ? "mapping" : "mappings"}.`,
+                    confirmLabel: "Delete connector",
+                    onConfirm: () => deleteConnector.mutateAsync(),
+                  })
+                }
+              >
+                Delete connector
+              </Button>
+            </Card>
           </>
-        )}
-      </p>
-
-      <ConnectorSettingsForm
-        connector={connector}
-        action={updateConnector}
-        onSave={(body, onSaved) => updateConnector.mutate(body, { onSuccess: onSaved })}
-      />
+        }
+      >
+        <ConnectorSettingsForm
+          connector={connector}
+          action={updateConnector}
+          onSave={(body, onSaved) => updateConnector.mutate(body, { onSuccess: onSaved })}
+        />
+      </WithAside>
 
       <h2>Mappings ({mappings.length})</h2>
       <CheckField label="Live preview" checked={previewOn} onChange={(e) => setPreviewOn(e.target.checked)} />

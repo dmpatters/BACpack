@@ -411,6 +411,57 @@ def test_a_trended_notification_class_with_reporting_still_names_the_trended_rul
         object_config.check_object(_trendless_nc(trended=True, trend_reporting_enabled=True, trend_notification_class_instance=1))
 
 
+def _output(object_type, **extra):
+    row = {"object_type": object_type, "instance_number": 1, "name": "OUT-1", "alarming_enabled": True,
+           "notification_class_instance": 1, **extra}
+    if object_type == "multi-state-output":
+        row["state_text"] = ["A", "B", "C"]
+    return row
+
+
+def test_binary_output_alarming_needs_only_a_notification_class():
+    object_config.check_object(_output("binary-output", alarm_value=None))
+
+
+def test_binary_input_alarming_still_needs_an_alarm_value():
+    row = {"object_type": "binary-input", "instance_number": 1, "name": "BI-1", "alarming_enabled": True,
+           "notification_class_instance": 1, "alarm_value": None}
+    with pytest.raises(ValueError, match="alarm value"):
+        object_config.check_object(row)
+
+
+def test_multistate_output_alarming_needs_no_alarm_values():
+    object_config.check_object(_output("multi-state-output", alarm_values=None))
+
+
+def test_an_output_ignores_alarm_values_it_cannot_use():
+    object_config.check_object(_output("multi-state-output", alarm_values=[9]))
+    object_config.check_object(_output("binary-output", alarm_value=True))
+
+
+def test_check_object_checks_the_sequence_shape_only():
+    # Fit (alarming on, a limit enabled) is checked where a sequence is set, so a
+    # high-alarm step on a point with alarming off still builds.
+    row = {
+        "object_type": "binary-input", "instance_number": 1, "name": "BI-1",
+        "fault_sequence": {"steps": [{"state": "high-alarm", "seconds": 5}]},
+    }
+    object_config.check_object(row)
+
+
+def test_check_object_refuses_a_malformed_sequence():
+    row = _av(fault_sequence={"steps": [{"state": "normal", "seconds": 0}]})
+    with pytest.raises(ValueError, match="seconds must be a whole number"):
+        object_config.check_object(row)
+
+
+def test_a_null_sequence_means_none_and_an_empty_one_is_refused():
+    object_config.check_object(_av(fault_sequence=None))
+    with pytest.raises(ValueError, match="at least one step"):
+        object_config.check_object(_av(fault_sequence={}))
+
+
+
 def test_find_device_name_clash(session_factory):
     with session_factory() as session:
         session.add_all([Device(id=1, name="Boiler"), Device(id=2, name="Chiller"), Device(id=3, name="Chiller")])

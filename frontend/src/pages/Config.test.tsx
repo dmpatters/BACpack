@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Config, { applySummary, planHeadline } from "./Config";
 import { expectNamedControls } from "../testing/controls";
-import { inSettingsColumn } from "../testing/columns";
+import { inAside, inMain } from "../testing/layout";
 import { FileChangedError, PlanChangedError, configApi } from "../api/endpoints";
 import type { ConfigSyncPlan } from "../api/types";
 
@@ -14,7 +14,11 @@ vi.mock("../api/endpoints", async (importOriginal) => {
   return {
     FileChangedError: actual.FileChangedError,
     PlanChangedError: actual.PlanChangedError,
-    configApi: { exportUrl: () => "/api/config/export", import: vi.fn() },
+    configApi: {
+      exportUrl: (includeRunning = false) =>
+        includeRunning ? "/api/config/export?include_running=true" : "/api/config/export",
+      import: vi.fn(),
+    },
   };
 });
 
@@ -53,7 +57,7 @@ function renderConfig() {
 describe("Config sample building", () => {
   it("offers Load sample building, which opens the Devices page's panel", () => {
     renderConfig();
-    const fieldset = screen.getByRole("group", { name: "Sample building" });
+    const fieldset = screen.getByRole("region", { name: "Sample building" });
     expect(within(fieldset).getByRole("link", { name: "Load sample building" })).toHaveAttribute(
       "href",
       "/devices/sample"
@@ -76,6 +80,126 @@ async function applyInDialog(user: ReturnType<typeof userEvent.setup>) {
   const dialog = screen.getByRole("alertdialog", { name: "Apply this configuration?" });
   await user.click(within(dialog).getByRole("button", { name: "Apply configuration" }));
 }
+
+describe("Config export of running sequences", () => {
+  const link = () => screen.getByRole("link", { name: "Download bacpack-config.json" });
+
+  it("export link is the plain one by default", () => {
+    renderConfig();
+    expect(link()).toHaveAttribute("href", "/api/config/export");
+    expect(screen.getByLabelText("Start running sequences after import")).not.toBeChecked();
+  });
+
+  it("ticking the export option adds include_running", async () => {
+    const user = userEvent.setup();
+    renderConfig();
+    await user.click(screen.getByLabelText("Start running sequences after import"));
+    expect(link()).toHaveAttribute("href", "/api/config/export?include_running=true");
+    await user.click(screen.getByLabelText("Start running sequences after import"));
+    expect(link()).toHaveAttribute("href", "/api/config/export");
+  });
+});
+
+describe("Config import of sequences", () => {
+  const withSequences = (running: number, to_controller: number) =>
+    plan("abc", [], { sequences_in_file: { running, to_controller } });
+
+  beforeEach(() => {
+    vi.mocked(configApi.import).mockReset();
+  });
+
+  it("import preview shows the question only when the file has the key", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(plan("abc", []));
+    renderConfig();
+    await previewFile(user);
+    await screen.findByRole("button", { name: "Apply" });
+    expect(screen.queryByText(/This file starts/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Start them after import")).not.toBeInTheDocument();
+  });
+
+  it("the counts read 12 and 3", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(withSequences(12, 3));
+    renderConfig();
+    await previewFile(user);
+    expect(await screen.findByText("This file starts 12 sequences.")).toBeInTheDocument();
+    expect(screen.getByText(/send to real controllers/)).toHaveTextContent("3 of them send to real controllers.");
+  });
+
+  it("says nothing about controllers when none send there", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(withSequences(1, 0));
+    renderConfig();
+    await previewFile(user);
+    expect(await screen.findByText("This file starts 1 sequence.")).toBeInTheDocument();
+    expect(screen.queryByText(/send to real controllers/)).not.toBeInTheDocument();
+  });
+
+  it("the checkbox starts ticked and passes startSequences true", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockResolvedValueOnce(withSequences(2, 0))
+      .mockResolvedValueOnce({ ...plan("abc", []), dry_run: false });
+    renderConfig();
+    const file = await previewFile(user);
+    expect(await screen.findByLabelText("Start them after import")).toBeChecked();
+    await applyInDialog(user);
+    await screen.findByText(/Applied:/);
+    expect(configApi.import).toHaveBeenNthCalledWith(2, file, false, "abc", true);
+  });
+
+  it("unticking passes false", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockResolvedValueOnce(withSequences(2, 0))
+      .mockResolvedValueOnce({ ...plan("abc", []), dry_run: false });
+    renderConfig();
+    const file = await previewFile(user);
+    await user.click(await screen.findByLabelText("Start them after import"));
+    await applyInDialog(user);
+    await screen.findByText(/Applied:/);
+    expect(configApi.import).toHaveBeenNthCalledWith(2, file, false, "abc", false);
+  });
+
+  it("a file listing no running sequence asks nothing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(withSequences(0, 0));
+    renderConfig();
+    await previewFile(user);
+    await screen.findByRole("button", { name: "Apply" });
+    expect(screen.queryByLabelText("Start them after import")).not.toBeInTheDocument();
+  });
+
+  it("an unticked box stays unticked when a changed plan re-previews", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockResolvedValueOnce(withSequences(2, 0))
+      .mockRejectedValueOnce(new PlanChangedError("the configuration changed since the preview"))
+      .mockResolvedValueOnce(plan("def", [], { sequences_in_file: { running: 2, to_controller: 0 } }))
+      .mockResolvedValueOnce({ ...plan("def", []), dry_run: false });
+    renderConfig();
+    const file = await previewFile(user);
+    await user.click(await screen.findByLabelText("Start them after import"));
+    await applyInDialog(user);
+    await screen.findByText(/Nothing was applied/);
+    expect(await screen.findByLabelText("Start them after import")).not.toBeChecked();
+    await applyInDialog(user);
+    await waitFor(() => expect(configApi.import).toHaveBeenNthCalledWith(4, file, false, "def", false));
+  });
+
+  it("no key: apply passes no parameter", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import)
+      .mockResolvedValueOnce(plan("abc", []))
+      .mockResolvedValueOnce({ ...plan("abc", []), dry_run: false });
+    renderConfig();
+    const file = await previewFile(user);
+    await applyInDialog(user);
+    await screen.findByText(/Applied:/);
+    expect(vi.mocked(configApi.import).mock.calls[1]).toEqual([file, false, "abc"]);
+  });
+});
 
 describe("Config import", () => {
   beforeEach(() => {
@@ -156,6 +280,27 @@ describe("Config import", () => {
     const warning = within(planBox).getByText("Import is a full sync.");
     const applyButton = within(planBox).getByRole("button", { name: "Apply" });
     expect(warning.compareDocumentPosition(applyButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("warns that the apply drops the owed cleanups of the objects it deletes", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(plan("abc", ["analog-value:9"], { cleanups_owed: 1 }));
+    renderConfig();
+    await previewFile(user);
+
+    const text =
+      "A fault sequence on 1 object still owes a controller cleanup. Applying drops it, and that controller stays held at the sequence's value.";
+    const planBox = await screen.findByRole("group", { name: "Plan" });
+    expect(within(planBox).getByText(/Devices and objects not in the file are deleted/)).toHaveTextContent(text);
+    await user.click(within(planBox).getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("alertdialog", { name: "Apply this configuration?" })).toHaveTextContent(text);
+  });
+
+  it("says nothing of cleanups when none are owed", () => {
+    expect(applySummary(plan("abc", ["analog-value:9"], { cleanups_owed: 0 }))).toBe(
+      "It deletes 1 object and its trend history."
+    );
+    expect(applySummary(plan("abc", ["analog-value:9"]))).toBe("It deletes 1 object and its trend history.");
   });
 
   it("says what an apply did, every count named", async () => {
@@ -310,17 +455,17 @@ describe("Config import", () => {
     expect(planBox.contains(lead)).toBe(false);
   });
 
-  it("stacks Export, Import, Sample building and the plan in one settings column, saying what each does once", async () => {
+  it("puts Import and the plan in main, Export and Sample building in the right-hand column, saying what each does once", async () => {
     const user = userEvent.setup();
     vi.mocked(configApi.import).mockResolvedValueOnce(plan("abc", []));
     renderConfig();
 
-    const panels = ["Export", "Import", "Sample building"].map((name) => screen.getByRole("group", { name }));
-    panels.forEach((panel) => expect(inSettingsColumn(panel)).toBe(true));
+    expect(inMain(screen.getByRole("group", { name: "Import" }))).toBe(true);
+    for (const name of ["Export", "Sample building"]) expect(inAside(screen.getByRole("region", { name }))).toBe(true);
     await previewFile(user);
     const planBox = await screen.findByRole("group", { name: "Plan" });
-    expect(inSettingsColumn(planBox)).toBe(true);
-    expect(screen.getByRole("heading", { name: "Config" }).closest(".bp-settings")).toBeNull();
+    expect(inMain(planBox)).toBe(true);
+    expect(screen.getByRole("heading", { name: "Config" }).closest(".bp-with-aside")).toBeNull();
     expect(screen.getAllByText(/Connectors are matched by name\./)).toHaveLength(1);
     expect(screen.getAllByText(/Passwords, tokens and header values/)).toHaveLength(1);
   });

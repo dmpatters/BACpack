@@ -22,7 +22,7 @@ BACpack is a lab and bench tool: it runs virtual BACnet devices and shows their 
 ## Layout
 
 - The nav bar spans the full width. Content below it is left-aligned in `bp-page`, up to `content-max` (1280px). Tables, logs and device grids use that full width.
-- Forms never stretch: wrap them in `bp-form` (max `form-max`, 680px). Group related fields in a `bp-fieldset` card with an uppercase legend, three fields to a row on desktop.
+- A form fills its column: wrap it in `bp-form`.  A page with a card is `bp-with-aside` (main plus a 300px right-hand column, stacked above main below 1100px).  The 680px `form-max` cap is for `SidePanel` and the sign-in and setup panels only.  Group related fields in a `bp-fieldset` card with an uppercase legend, two fields to a row on desktop.
 - Page order: `bp-page-header` (title, optional mono meta, one-line subtitle, page actions on the right), then `bp-tabs` if the page has sections, then content.
 - Device home: `bp-device-grid` of `bp-device` cards, with the page action ("New device", "Restart all running devices") in the page header, not below the grid.
 
@@ -60,7 +60,7 @@ BACpack is a lab and bench tool: it runs virtual BACnet devices and shows their 
 ## Screens and components
 
 - Devices: `AppNav`, `PageHeader`, `DeviceCard`.
-- Device detail: `PageHeader` (name, a run-state `StatusPill`, Start/Stop beside the quiet Delete), `Tabs` (Objects, Process, Traffic, Logs, Import/Export, Settings, BACnet client), `TableToolbar` plus `DataTable` with `FlagChip` and `StatusPill`, `Form` for the add-object fieldset. Flags: W writable, T trended, A alarming, O out of service by default, S simulated.
+- Device detail: `PageHeader` (name, a run-state `StatusPill`, Start/Stop beside the quiet Delete), `Tabs` (Objects, Process, Traffic, Logs, Import/Export, Settings, BACnet client), `TableToolbar` plus `DataTable` with `FlagChip` and `StatusPill`, `Form` for the add-object fieldset. Flags, one column each: W writable, T trended, A alarming, O out of service by default, S simulated, F fault sequence.
 - Object detail: `PageHeader`, `LiveReadout` (present value, status, event state, priority array), `Tabs` (General, Trending, Alarming, Simulation, plus the object's own tab: Schedule, Recipients or Dates), `Form` with `Combobox` for units and `StateEditor` for multi-state state names. The Trending tab shows `TrendChart`; the Simulation tab is `SimulationEditor`.
 - Schedule object: `PageHeader`, `LiveReadout` (present value), `Tabs`, then `ScheduleGrid` for the weekly schedule, `DataTable` plus `Form` for exceptions. Calendar objects use `CalendarEditor` on a tab named "Dates".
 - BACnet client tab: `Form` for Who-Is, results in a `DataTable` with vendor names, read errors in `AsyncState` under the Read button.

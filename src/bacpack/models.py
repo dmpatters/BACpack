@@ -56,9 +56,13 @@ COMMANDABLE_TYPES = {
 
 ALARMABLE_TYPES = {
     "analog-input", "analog-output", "analog-value",
-    "binary-input", "binary-value",
-    "multi-state-input", "multi-state-value",
+    "binary-input", "binary-output", "binary-value",
+    "multi-state-input", "multi-state-output", "multi-state-value",
 }
+
+# These alarm on Feedback_Value differing from Present_Value (command
+# failure), so they take no alarm value or limits.
+COMMAND_FAILURE_TYPES = frozenset({"binary-output", "multi-state-output"})
 
 
 # The highest BACnet object or device instance (ASHRAE 135: 4194303 is
@@ -320,9 +324,7 @@ class BacnetObject(Base):
     trend_notify_type: Mapped[str] = mapped_column(default="event")  # "alarm" | "event"
     trend_event_detection_enable: Mapped[bool] = mapped_column(default=True)
 
-    # Intrinsic reporting, opt-in, only for
-    # ALARMABLE_TYPES: Binary/Multi-state Output have no working bacpypes3
-    # event algorithm (the design doc's CommandFailure gap). Event state is
+    # Intrinsic reporting, opt-in, only for ALARMABLE_TYPES. Event state is
     # never persisted; a device restart resets every alarm to Normal.
     alarming_enabled: Mapped[bool] = mapped_column(default=False)
     # A notification-class instance_number on the same device -- a plain
@@ -364,6 +366,10 @@ class BacnetObject(Base):
     # Value simulator: {"kind": "sine", ...}
     # checked by simulation.parse_simulation, or None.
     simulation: Mapped[Optional[dict]] = mapped_column(JSON, default=None)
+
+    # A saved fault sequence (fault_sequence.check_shape); whether it runs is
+    # ObjectRuntime's.
+    fault_sequence: Mapped[Optional[dict]] = mapped_column(JSON, default=None)
 
     device: Mapped[Device] = relationship(back_populates="objects")
     # passive_deletes: see Device.log_entries; _bulk_delete_object_samples
@@ -628,6 +634,16 @@ class ObjectRuntime(Base):
     # "device:type:instance:property", {"last_sent_at", "last_sent_value",
     # "error", "suppressed_by_dcc"}. Read-only in the API.
     schedule_write_status: Mapped[Optional[dict]] = mapped_column(JSON, default=None)
+    # Fault sequence: whether it runs (set by the Start/Stop API, read by the
+    # device's runner), a counter the runner compares so its own clear can't
+    # undo a newer Start, and the runner's status (fault_sequence_state).
+    fault_sequence_run: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    fault_sequence_start_token: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    fault_sequence_status: Mapped[Optional[dict]] = mapped_column(JSON, default=None)
+    # Controller writes still owed after a sequence ended, a list the device's
+    # runner alone writes: the web process rewrites the status JSON whole, so
+    # sharing it would let a stale web commit bring a landed cleanup back.
+    fault_cleanup: Mapped[Optional[list]] = mapped_column(JSON, default=None)
 
     object: Mapped["BacnetObject"] = relationship(back_populates="runtime")
 
@@ -785,6 +801,10 @@ class ServerSettings(Base):
     # Read only by the launcher at start, so a change
     # waits for a restart. Not in the config export: it belongs to this machine.
     web_listen_address: Mapped[str] = mapped_column(default="0.0.0.0", server_default=text("'0.0.0.0'"))
+
+    # Whether the web process asks GitHub daily for a newer release. Not in the
+    # config export: it belongs to this machine.
+    update_check_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("1"))
 
     # Not used to choose what runs: every device runs in its own process.
     # Only reported by the settings API.

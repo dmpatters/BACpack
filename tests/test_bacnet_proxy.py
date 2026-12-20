@@ -140,6 +140,18 @@ async def test_mirror_fires_present_value_monitors(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_clearing_reliability_can_leave_a_point_without_the_property(session_factory):
+    obj = _obj(_app(session_factory))
+    assert getattr(obj, "reliability", None) is None
+
+    set_reliability(obj, "no-fault-detected", add_property=False)
+    assert getattr(obj, "reliability", None) is None
+
+    set_reliability(obj, "no-sensor", add_property=False)
+    assert obj.reliability == Reliability("no-sensor")
+
+
+@pytest.mark.asyncio
 async def test_reliability_sets_and_clears_the_fault_flag(session_factory):
     obj = _obj(_app(session_factory))
     mirror(obj, Real(3.0), _array(p8=Real(3.0)))

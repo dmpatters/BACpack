@@ -34,6 +34,28 @@ describe("Layout", () => {
     expect(await screen.findByText("v0.15.6")).toBeInTheDocument();
   });
 
+  it("links update available to the release only when a newer release is known", async () => {
+    renderAt("/");
+    await screen.findByText("v0.15.6");
+    expect(screen.queryByText("update available")).not.toBeInTheDocument();
+  });
+
+  it("shows update available as a new-tab link when release_url is set", async () => {
+    vi.mocked(versionApi.get).mockResolvedValue({
+      version: "1.0.3",
+      service: false,
+      latest_version: "1.1.0",
+      release_url: "https://github.com/dmpatters/BACpack/releases/tag/v1.1.0",
+      update_check: true,
+    });
+    renderAt("/");
+    const link = await screen.findByText("update available");
+    expect(link).toHaveAttribute("href", "https://github.com/dmpatters/BACpack/releases/tag/v1.1.0");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.parentElement).toHaveTextContent("v1.0.3 · update available");
+  });
+
   it("marks API Docs as the current page on /docs", () => {
     renderAt("/docs");
     const nav = screen.getByRole("navigation", { name: "Main" });

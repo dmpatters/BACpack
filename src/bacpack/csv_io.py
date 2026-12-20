@@ -83,6 +83,7 @@ CELL_FORMATS = {
     "notification_ack_required": BOOL_LIST,
     "notification_recipient_list": JSON_CELL,
     "simulation": JSON_CELL,
+    "fault_sequence": JSON_CELL,
 }
 
 # Fields that only mean something on one object type: exported blank on

@@ -18,6 +18,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import ConnectorDetail, { JsonPathPicker } from "./ConnectorDetail";
 import { LeaveGuard, UnsavedChangesProvider } from "../components/UnsavedChanges";
 import { expectNamedControls } from "../testing/controls";
+import { inAside, inMain, gridOf } from "../testing/layout";
 import { connectorsApi, fetchAllObjectsWithDevice, liveApi } from "../api/endpoints";
 import type { ConnectorMappingDTO, ConnectorPreviewDTO, ConnectorPreviewField, ConnectorStatusDTO } from "../api/types";
 
@@ -825,5 +826,27 @@ describe("ConnectorDetail", () => {
     await screen.findByText("connector list");
     expect(screen.queryByRole("alertdialog", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/connectors");
+  });
+});
+
+describe("ConnectorDetail layout", () => {
+  it("puts Settings in main, Status and Delete in the right-hand column, and Mappings below, full width", async () => {
+    const mapping: ConnectorMappingDTO = {
+      id: 7, connector_id: 42, object_id: 1, json_path: "data.t", scale: 1, offset: 0, value_map: null,
+      remote_object_type: null, remote_object_instance: null, remote_property: null, remote_array_index: null,
+      mode: "poll", direction: "read",
+    };
+    renderPage(undefined, {
+      mappings: [mapping],
+      status: { "42": { last_poll_at: "2026-10-27T12:00:00+00:00", last_success: true, last_error: null, consecutive_failures: 0 } },
+    });
+    expect(inMain(await screen.findByRole("group", { name: "Settings" }))).toBe(true);
+    const status = screen.getByRole("region", { name: "Status" });
+    expect(inAside(status)).toBe(true);
+    expect(within(status).getByText("Last poll")).toBeInTheDocument();
+    await vi.waitFor(() => expect(within(status).getByText("Mappings").nextElementSibling).toHaveTextContent("1"));
+    expect(inAside(screen.getByRole("button", { name: "Delete connector" }))).toBe(true);
+    const mappings = screen.getByRole("heading", { name: /^Mappings/ });
+    expect(gridOf(mappings)).toBeNull();
   });
 });

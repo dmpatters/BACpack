@@ -24,13 +24,14 @@ from typing import Dict, List, Optional, Set, Tuple
 from bacpypes3.apdu import ErrorRejectAbortNack
 from bacpypes3.primitivedata import ObjectIdentifier
 
-from . import config_save, timeutil
+from . import config_save, fault_cover, timeutil
 from .bacnet import write_feed_value
 from .bacnet_client import ClientError, Point, error_text, to_jsonable
 from .bacnet_connector_types import (
     LOCAL_REFUSED,
     NOT_LIVE,
     ConnectorConfig,
+    ProxyTarget,
     ReadMapping,
     WriteMapping,
     array_point,
@@ -46,7 +47,7 @@ from .bacnet_connector_proxy import ProxyMixin
 from .bacnet_connector_relinquish import RelinquishMixin, unanswered_retry_delay
 from .bacnet_proxy import set_reliability
 from .connectors import MAX_BACKOFF_SECONDS
-from .models import Connector, ConnectorRuntime
+from .models import Connector, ConnectorMapping, ConnectorRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +93,24 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         self._relinquish_retry: Dict[int, Tuple[int, float]] = {}
         # proxy mapping id -> (object_type, instance) whose hook is attached
         self._proxies: Dict[int, tuple] = {}
+        # False until the first tick has attached the proxies: before it, no
+        # proxy is known, which doesn't mean none exists.
+        self.proxies_synced = False
+        # proxy mapping id -> whether the remote had a priority array at the
+        # last read
+        self._remote_commandable: Dict[int, bool] = {}
+        # proxy mapping id -> (connector id, remote point) it was last synced
+        # with: a different one means commandable and value are another
+        # point's.
+        self._proxy_remote: Dict[int, tuple] = {}
         # The last _load() result, reloaded only after mark_changed(), which
         # DeviceWatch calls on a config change.
         self._configs: List[ConnectorConfig] = []
+        # Every bacnet connector row of the device (id -> remote device
+        # instance) and every mapping id, usable now or not, as of the same
+        # load: what an owed fault cleanup tells "waiting" from "gone" by.
+        self._known_connectors: Dict[int, Optional[int]] = {}
+        self._known_mappings: Set[int] = set()
         self._stale = True
         # proxy mapping id -> loop time of its latest successful forward; a
         # poll that started before it is stale for that proxy.
@@ -245,6 +261,18 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
                         writes=writes,
                     )
                 )
+            self._known_connectors = {
+                row.id: row.remote_device_instance
+                for row in session.query(Connector.id, Connector.remote_device_instance).filter_by(
+                    device_id=self.device_id, type="bacnet"
+                )
+            }
+            self._known_mappings = {
+                row.id
+                for row in session.query(ConnectorMapping.id)
+                .join(Connector, ConnectorMapping.connector_id == Connector.id)
+                .filter(Connector.device_id == self.device_id, Connector.type == "bacnet")
+            }
         return configs
 
     def _note_settings(self, configs: List[ConnectorConfig]) -> None:
@@ -431,7 +459,7 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
                 # Last values stay, flagged stale; nothing is relinquished.
                 # Only while still a live proxy (one removed mid-poll was cleared).
                 obj = self._local(mapping.object_type, mapping.instance)
-                if obj is not None and mapping.id in self._proxies:
+                if obj is not None and mapping.id in self._proxies and not fault_cover.pauses_mirror(obj):
                     set_reliability(obj, "communication-failure")
                 continue
             if mapping.id in self._proxies:
@@ -528,6 +556,49 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         which is how a connector with no reads finds the remote back."""
         rebound = self.client.binding(config.remote_instance, config.remote_address) is not None
         return rebound or now >= previous.retry_at
+
+    def proxy_target(self, object_type: str, instance: int) -> Optional[ProxyTarget]:
+        """The remote point a live proxy on this local object mirrors."""
+        for config in self._configs:
+            for mapping in config.reads:
+                if (
+                    mapping.direction == "proxy"
+                    and mapping.id in self._proxies
+                    and (mapping.object_type, mapping.instance) == (object_type, instance)
+                ):
+                    return ProxyTarget(config, mapping, self._remote_commandable.get(mapping.id))
+        return None
+
+    def still_routes(self, connector_id: int, mapping_id: int, device: Optional[int]) -> bool:
+        """Whether the connector and mapping rows still exist and the
+        connector doesn't serve another device: disabled, switched to read or
+        stripped of its remote type, they are waiting, not gone."""
+        if connector_id not in self._known_connectors or mapping_id not in self._known_mappings:
+            return False
+        instance = self._known_connectors[connector_id]
+        return device is None or instance is None or instance == device
+
+    def config_of(self, connector_id: int) -> Optional[ConnectorConfig]:
+        for config in self._configs:
+            if config.id == connector_id:
+                return config
+        return None
+
+    def proxy_mapping(self, mapping_id: int) -> Optional[ReadMapping]:
+        """A proxy mapping by id, wherever it is now (its local object may
+        have been retyped or its connector changed since it was saved)."""
+        for config in self._configs:
+            for mapping in config.reads:
+                if mapping.direction == "proxy" and mapping.id == mapping_id:
+                    return mapping
+        return None
+
+    def poll_soon(self, object_type: str, instance: int) -> None:
+        """Poll the connector behind this proxy on the next tick, so a mirror
+        that was paused catches up at once."""
+        target = self.proxy_target(object_type, instance)
+        if target is not None:
+            self._due.pop(target.config.id, None)
 
     def _local(self, object_type: str, instance: int):
         # None for an object added since the device started: it isn't live

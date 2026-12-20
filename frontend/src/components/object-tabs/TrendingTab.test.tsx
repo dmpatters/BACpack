@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import TrendingTab from "./TrendingTab";
-import { columnOf } from "../../testing/columns";
+import { inAside, inMain } from "../../testing/layout";
+import { OnObjectPage } from "../../testing/objectPage";
 import { expectNamedControls } from "../../testing/controls";
 import { objectsApi, trendApi, trendStorageApi } from "../../api/endpoints";
 import type { BacnetObjectDTO, TrendRangeDTO } from "../../api/types";
@@ -565,8 +566,8 @@ describe("TrendingTab chart", () => {
   });
 });
 
-describe("TrendingTab on a wide screen", () => {
-  it("puts the settings and the range control in different columns", () => {
+describe("TrendingTab layout", () => {
+  it("puts the settings and, under them, the range control in main, with 'This object' in the right column", () => {
     vi.mocked(trendApi.range).mockResolvedValue(EMPTY_RANGE);
     vi.mocked(trendStorageApi.get).mockResolvedValue({
       total_samples: 0,
@@ -576,10 +577,24 @@ describe("TrendingTab on a wide screen", () => {
       pruning: false,
       trends: [],
     });
-    renderTab(makeObj({ trended: true }));
-    expect(columnOf(screen.getByRole("checkbox", { name: "Trended" }))).toBe(0);
-    expect(columnOf(screen.getByRole("radiogroup", { name: "Range" }))).toBe(1);
-    expect(columnOf(screen.getByRole("link", { name: "Export CSV" }))).toBe(1);
+    const obj = makeObj({ trended: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="trending">
+          <TrendingTab deviceId={599002} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+    const trended = screen.getByRole("checkbox", { name: "Trended" });
+    const range = screen.getByRole("radiogroup", { name: "Range" });
+    const exportCsv = screen.getByRole("link", { name: "Export CSV" });
+    expect(inMain(trended)).toBe(true);
+    expect(inMain(range)).toBe(true);
+    expect(inMain(exportCsv)).toBe(true);
+    expect(inAside(range)).toBe(false);
+    expect(trended.compareDocumentPosition(range) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(inAside(screen.getByRole("region", { name: "This object" }))).toBe(true);
   });
 
   it("shows the Trend Log instance and name, placeholders naming the defaults", () => {

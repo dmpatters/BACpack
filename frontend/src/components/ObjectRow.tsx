@@ -1,6 +1,6 @@
 import type { BacnetObjectDTO } from "../api/types";
 import { ClipCell, EmptyValue, RowActions } from "./DataTable";
-import FlagChips from "./FlagChips";
+import { FlagCells } from "./FlagChips";
 import { OVERLAY_FROM_LIST } from "../utils/overlayState";
 
 interface Props {
@@ -26,9 +26,7 @@ export default function ObjectRow({ obj, deviceId, selected, onToggleSelect, onD
       <td>{obj.name}</td>
       <ClipCell value={obj.description} />
       <td>{obj.units ?? <EmptyValue />}</td>
-      <td>
-        <FlagChips obj={obj} />
-      </td>
+      <FlagCells obj={obj} />
       <RowActions
         editTo={`/devices/${deviceId}/objects/${obj.id}`}
         editState={OVERLAY_FROM_LIST}

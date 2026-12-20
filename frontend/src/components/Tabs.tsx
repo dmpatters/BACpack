@@ -12,6 +12,7 @@ export default function Tabs({
   label,
   replace,
   state,
+  className,
 }: {
   tabs: TabDef[];
   active: string;
@@ -20,9 +21,10 @@ export default function Tabs({
   // Tabs that shouldn't add history entries (an overlay's Back closes it).
   replace?: boolean;
   state?: unknown;
+  className?: string;
 }) {
   return (
-    <nav className="bp-tabs" aria-label={label}>
+    <nav className={className ? `bp-tabs ${className}` : "bp-tabs"} aria-label={label}>
       {tabs.map((tab, i) => (
         <Link
           key={tab.slug}

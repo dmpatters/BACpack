@@ -34,8 +34,11 @@ def test_optional_features_add_properties_only_where_a_type_has_them():
     samples = build_samples()
     ai = samples["analog-input"]
     assert {"high-limit", "event-enable"} <= _names(ai["full"]) - _names(ai["base"])
-    for never_alarms in ("binary-output", "multi-state-output"):
-        assert _names(samples[never_alarms]["full"]) == _names(samples[never_alarms]["base"])
+    for output in ("binary-output", "multi-state-output"):
+        assert {"feedback-value", "time-delay", "event-enable"} <= _names(samples[output]["full"]) - _names(
+            samples[output]["base"]
+        )
+        assert not {"alarm-value", "alarm-values", "high-limit"} & _names(samples[output]["full"])
     trend = samples["trend-log"]
     assert {"notification-threshold", "records-since-notification"} <= _names(trend["full"]) - _names(
         trend["base"]
@@ -281,7 +284,7 @@ def test_every_standard_type_has_a_heading_and_a_table():
         assert f"### {object_type}\n" in text
     assert "| present-value | yes |" in text
     assert "| object-name | yes |" in text  # the Device's
-    assert "Intrinsic reporting: not supported." in text
+    assert "Intrinsic reporting: not supported." not in text
 
 
 def test_objects_are_neither_creatable_nor_deletable():

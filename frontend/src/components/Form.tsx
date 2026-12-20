@@ -61,14 +61,12 @@ export function FormGrid({ children }: { children: ReactNode }) {
   return <div className="bp-form-grid">{children}</div>;
 }
 
-// A settings page's panels stacked in one centred form-width column. The page
-// header, intro text and any table stay outside it, at full width.
-export function SettingsColumn({ children }: { children: ReactNode }) {
-  return <div className="bp-settings">{children}</div>;
+// The sign-in and setup panels: one centred form-width column.
+export function NarrowColumn({ children }: { children: ReactNode }) {
+  return <div className="bp-narrow">{children}</div>;
 }
 
 // Two groups side by side on a wide screen, one above the other below 1100px.
-// Each child is one column; a form holding it needs `bp-form--wide`.
 export function Columns({ children }: { children: ReactNode }) {
   return <div className="bp-columns">{children}</div>;
 }

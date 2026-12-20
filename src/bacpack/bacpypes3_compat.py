@@ -49,13 +49,19 @@ OVERRIDES = {
     "bacpypes3.local.analog.AnalogOutputObjectIR.__init__": ("bacnet.StatusFlagsMonitored", "Status_Flags monitors for COV (bacnet.StatusFlagsMonitored)"),
     "bacpypes3.local.analog.AnalogValueObjectIR.__init__": ("bacnet.StatusFlagsMonitored", "Status_Flags monitors for COV (bacnet.StatusFlagsMonitored)"),
     "bacpypes3.local.binary.BinaryInputObjectIR.__init__": ("bacnet.StatusFlagsMonitored", "Status_Flags monitors for COV (bacnet.StatusFlagsMonitored)"),
+    "bacpypes3.local.binary.BinaryOutputObject._required": (
+        "objects/binary.AlarmingBinaryOutputObject",
+        "alarming binary output; upstream's IR class assigns an algorithm that raises on its first evaluation",
+    ),
     "bacpypes3.local.binary.BinaryValueObject._required": (
         "objects/binary.BinaryValueObjectCmdIR",
         "upstream's binary value IR class is unusable as shipped; hand-built property list",
     ),
     "bacpypes3.local.cmd.Commandable.__init__": (
-        "bacnet.StatusFlagsMonitored; objects/binary.BinaryValueObjectCmdIR, objects/multistate.MultiStateValueObjectIR",
-        "attach the ChangeOfState algorithm upstream's IR classes never get; Status_Flags monitors for COV",
+        "bacnet.StatusFlagsMonitored; objects/binary.BinaryValueObjectCmdIR, objects/multistate.MultiStateValueObjectIR; "
+        "objects/binary.AlarmingBinaryOutputObject, objects/multistate.AlarmingMultiStateOutputObject",
+        "attach the ChangeOfState algorithm upstream's IR classes never get, or the Command Failure one on an output; "
+        "Status_Flags monitors for COV; Feedback_Value tracking",
     ),
     "bacpypes3.local.cmd.Commandable.write_property": (
         "bacnet.WritePropertyAllowlisted/BacnetWriteLocked/RelinquishDefaultWritable/ProxyForwarding/StatusFlagsMonitored; "
@@ -76,14 +82,19 @@ OVERRIDES = {
     "bacpypes3.local.device.DeviceObject.protocolObjectTypesSupported": ("objects/device.BacpackDeviceObject", "upstream hard-codes an empty bitstring"),
     "bacpypes3.local.device.DeviceObject.protocolServicesSupported": ("objects/device.BacpackDeviceObject", "reports what BACpack actually executes"),
     "bacpypes3.local.device.DeviceObject.systemStatus": ("objects/device.BacpackDeviceObject", "backup-in-progress / download-in-progress during a backup/restore session"),
+    "bacpypes3.local.event.CommandFailureEventAlgorithm.execute": (
+        "objects/command_failure.CommandFailureAlgorithm",
+        "upstream raises NotImplementedError: Command Failure evaluation",
+    ),
     "bacpypes3.local.event.EventAlgorithm.__init__": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm", "BUFFER_READY reporting on BACpack's SQLite-backed trend log"),
-    "bacpypes3.local.event.EventAlgorithm.event_notification_parameters": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm", "BUFFER_READY notification parameters"),
+    "bacpypes3.local.event.EventAlgorithm.event_notification_parameters": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm; objects/command_failure.CommandFailureAlgorithm", "BUFFER_READY and COMMAND_FAILURE notification parameters"),
     "bacpypes3.local.event.EventAlgorithm.event_type": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm", "BUFFER_READY event type"),
     "bacpypes3.local.event.EventAlgorithm.execute": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm", "BUFFER_READY evaluation from the record count"),
     "bacpypes3.local.event.EventAlgorithm.send_notifications": ("objects/trend_log_reporting.TrendLogBufferReadyAlgorithm; bacpypes3_compat._send_notifications_by_weekday", "the trend-log subclass saves Last_Notify_Record when notifying; the compat replacement of the base method checks Valid_Days against today's weekday, not always Thursday"),
     "bacpypes3.local.multistate.MultiStateInputObject._cov_criteria": ("objects/multistate.MultiStateCOV", "upstream's criteria read covIncrement, which multi-state objects lack"),
     "bacpypes3.local.multistate.MultiStateInputObject._required": ("objects/multistate.MultiStateInputObjectIR", "hand-built alarming multi-state input"),
     "bacpypes3.local.multistate.MultiStateOutputObject._cov_criteria": ("objects/multistate.MultiStateCOV", "upstream's criteria read covIncrement, which multi-state objects lack"),
+    "bacpypes3.local.multistate.MultiStateOutputObject._required": ("objects/multistate.AlarmingMultiStateOutputObject", "alarming multi-state output; upstream has no such class"),
     "bacpypes3.local.multistate.MultiStateValueObject._cov_criteria": ("objects/multistate.MultiStateCOV", "upstream's criteria read covIncrement, which multi-state objects lack"),
     "bacpypes3.local.multistate.MultiStateValueObject._required": (
         "objects/multistate.MultiStateValueObjectCmd, MultiStateValueObjectIR",
@@ -117,7 +128,8 @@ OVERRIDES = {
         "write allowlist; config written over BACnet is saved to SQLite",
     ),
     "bacpypes3.primitivedata.ElementInterface._optional": (
-        "objects/binary.BinaryValueObjectCmdIR, objects/multistate.MultiStateInputObjectIR/MultiStateValueObjectIR",
+        "objects/binary.BinaryValueObjectCmdIR/AlarmingBinaryOutputObject, "
+        "objects/multistate.MultiStateInputObjectIR/MultiStateValueObjectIR/AlarmingMultiStateOutputObject",
         "hand-built property lists for the IR classes",
     ),
     "bacpypes3.service.cov.ChangeOfValueServices.cov_notification": (_APP, "traffic log"),
@@ -146,7 +158,7 @@ DEPENDS_ON = {
     "bacpypes3.local.event.EventAlgorithm._execute": (
         "schedule_algorithm_run schedules it and it clears _execute_handle; wrapped by _execute_without_fault_algorithm "
         "(the _execute swap), which takes over its FAULT to FAULT branch: pCurrentReliability in _what_changed as (old, new), "
-        "_current_state set before state_transition"
+        "_current_state set before state_transition; current_state reads the snapshot it takes"
     ),
     "bacpypes3.local.event.EventAlgorithm.state_transition": "looks up TimeStamp as a module global (the TimeStamp swap); _transition_timeout_handle",
     "bacpypes3.local.event.EventAlgorithm.state_transition_cancel": "clears _transition_timeout_handle (has_pending_transition)",
@@ -787,6 +799,12 @@ def attach_event_algorithm(obj, algorithm) -> None:
     """For BACpack's hand-built IR classes, after construction -- the same
     attribute bacpypes3's own IR classes set in __init__."""
     obj._event_algorithm = algorithm
+
+
+def current_state(algorithm):
+    """The Event_State snapshot _execute takes before calling execute();
+    only meaningful inside an algorithm's execute()."""
+    return algorithm._current_state
 
 
 def schedule_algorithm_run(algorithm) -> None:

@@ -8,6 +8,8 @@ import { expectNamedControls } from "../../testing/controls";
 import { liveApi, objectsApi } from "../../api/endpoints";
 import { ApiError } from "../../api/http";
 import type { BacnetObjectDTO } from "../../api/types";
+import { OnObjectPage } from "../../testing/objectPage";
+import { inAside, inMain } from "../../testing/layout";
 
 vi.mock("../../api/endpoints", () => ({ objectsApi: { update: vi.fn() }, liveApi: { object: vi.fn() } }));
 
@@ -49,10 +51,10 @@ describe("SimulationTab", () => {
   it("shows the fields disabled while off, and enables them with the checkbox", async () => {
     const user = userEvent.setup();
     const { container } = renderTab(makeObj());
-    expect(container.querySelector(".bp-sim")).toHaveClass("bp-sim--off");
+    expect(container.querySelector(".bp-sim--off .bp-chart")).not.toBeNull();
     expect(screen.getByLabelText("Center")).toBeDisabled();
     await user.click(screen.getByLabelText("Simulate this object"));
-    expect(container.querySelector(".bp-sim")).not.toHaveClass("bp-sim--off");
+    expect(container.querySelector(".bp-sim--off")).toBeNull();
     expect(screen.getByLabelText("Center")).toBeEnabled();
     expect(screen.getByLabelText("Simulate this object")).toHaveAccessibleDescription("At priority 10.");
   });
@@ -331,5 +333,41 @@ describe("SimulationTab", () => {
     await user.click(screen.getByLabelText("Simulate this object"));
     rerender(tab(makeObj({ name: "AV-renamed" })));
     expect(screen.getByLabelText("Simulate this object")).toBeChecked();
+  });
+});
+
+describe("SimulationTab layout", () => {
+  function onPage(obj: BacnetObjectDTO) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <OnObjectPage obj={obj} tab="simulation">
+          <SimulationTab deviceId={599002} obj={obj} />
+        </OnObjectPage>
+      </QueryClientProvider>
+    );
+  }
+
+  it("puts the form in main and the preview in the right column", () => {
+    onPage(makeObj());
+    expect(inMain(screen.getByLabelText("Simulate this object"))).toBe(true);
+    const preview = screen.getByRole("region", { name: /Preview/ });
+    expect(inAside(preview)).toBe(true);
+    expect(inAside(screen.getByRole("group", { name: "Simulation" }))).toBe(false);
+  });
+
+  it("dims the preview while simulation is off", async () => {
+    const user = userEvent.setup();
+    const { container } = onPage(makeObj());
+    expect(container.querySelector(".bp-with-aside__aside .bp-sim--off")).not.toBeNull();
+    await user.click(screen.getByLabelText("Simulate this object"));
+    expect(container.querySelector(".bp-with-aside__aside .bp-sim--off")).toBeNull();
+  });
+
+  it("keeps the callout for a fed object above the form, in main", () => {
+    onPage(makeObj({ fed_by_connector_id: 3, fed_by_connector_name: "Weather" }));
+    const callout = screen.getByText(/Fed by connector Weather/);
+    expect(inMain(callout)).toBe(true);
+    expect(callout.compareDocumentPosition(screen.getByLabelText("Simulate this object")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -8,7 +8,7 @@ import Button from "../components/Button";
 import Callout from "../components/Callout";
 import { useConfirm } from "../components/ConfirmDialog";
 import { TableFrame } from "../components/DataTable";
-import { CheckField, Field, Fieldset, Form, FormActions, SettingsColumn, useFieldProblem } from "../components/Form";
+import { CheckField, Field, Fieldset, Form, FormActions, useFieldProblem } from "../components/Form";
 import PageHeader from "../components/PageHeader";
 import { useUnsavedChanges } from "../components/UnsavedChanges";
 import { MIN_PASSWORD_LENGTH } from "../utils/password";
@@ -25,15 +25,13 @@ export default function Security() {
   return (
     <>
       <PageHeader title="Security" />
-      <SettingsColumn>
-        {error && !login ? (
-          <LoadError what="the login settings" error={error} onRetry={() => refetch()} />
-        ) : !login ? (
-          <Loading what="the login settings" />
-        ) : (
-          <LoginSection login={login} />
-        )}
-      </SettingsColumn>
+      {error && !login ? (
+        <LoadError what="the login settings" error={error} onRetry={() => refetch()} />
+      ) : !login ? (
+        <Loading what="the login settings" />
+      ) : (
+        <LoginSection login={login} />
+      )}
       <ApiKeysSection loginMode={login?.mode} />
     </>
   );
@@ -304,7 +302,6 @@ function ApiKeysSection({ loginMode }: { loginMode: LoginMode | undefined }) {
 
   return (
     <>
-      <SettingsColumn>
       <h2>API keys</h2>
       <p>
         Send a key as <code>Authorization: Bearer &lt;key&gt;</code>.
@@ -361,19 +358,12 @@ function ApiKeysSection({ loginMode }: { loginMode: LoginMode | undefined }) {
           <ActionStatus action={create} failed="Couldn't create the key" done="" hideDone />
         </Fieldset>
       </Form>
-      </SettingsColumn>
       {error && !keys ? (
-        <SettingsColumn>
-          <LoadError what="the API keys" error={error} onRetry={() => refetch()} />
-        </SettingsColumn>
+        <LoadError what="the API keys" error={error} onRetry={() => refetch()} />
       ) : !keys ? (
-        <SettingsColumn>
-          <Loading what="the API keys" />
-        </SettingsColumn>
+        <Loading what="the API keys" />
       ) : keys.length === 0 ? (
-        <SettingsColumn>
-          <p className="bp-muted">No API keys yet.</p>
-        </SettingsColumn>
+        <p className="bp-muted">No API keys yet.</p>
       ) : (
         <TableFrame label="API keys">
           <thead>

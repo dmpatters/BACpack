@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import Security from "./Security";
 import { apiKeysApi, loginSettingsApi } from "../api/endpoints";
 import { UnsavedChangesProvider } from "../components/UnsavedChanges";
-import { inSettingsColumn } from "../testing/columns";
+import { inAside } from "../testing/layout";
 import { expectNamedControls } from "../testing/controls";
 
 vi.mock("../api/endpoints", () => ({
@@ -36,12 +36,12 @@ describe("Security page", () => {
     vi.mocked(apiKeysApi.list).mockResolvedValue([]);
   });
 
-  it("stacks every panel in the one settings column, with the header outside it", async () => {
+  it("lets every panel fill the width: no right-hand column", async () => {
     renderPage();
     for (const name of ["Username", "Password", "Run without login", "New key"]) {
-      expect(inSettingsColumn(await screen.findByRole("group", { name }))).toBe(true);
+      expect(inAside(await screen.findByRole("group", { name }))).toBe(false);
     }
-    expect(inSettingsColumn(screen.getByRole("heading", { name: "Security" }))).toBe(false);
+    expect(document.querySelector(".bp-with-aside, .bp-settings, .bp-narrow")).toBeNull();
   });
 
   it("names every control, the password fields included", async () => {
@@ -51,14 +51,15 @@ describe("Security page", () => {
     expectNamedControls(document.body);
   });
 
-  it("keeps the API keys table at full width, outside the settings column", async () => {
+  it("keeps the API keys table at full width", async () => {
     vi.mocked(apiKeysApi.list).mockResolvedValue([
       { id: 1, name: "grafana", prefix: "bpk_abcdefgh", created: "2026-11-07T10:00:00+00:00", last_used: null },
     ]);
     renderPage();
     const table = await screen.findByRole("table", { name: "API keys" });
-    expect(inSettingsColumn(table)).toBe(false);
-    expect(inSettingsColumn(screen.getByRole("group", { name: "New key" }))).toBe(true);
+    expect(inAside(table)).toBe(false);
+    expect(inAside(screen.getByRole("group", { name: "New key" }))).toBe(false);
+    expect(document.querySelector(".bp-with-aside")).toBeNull();
   });
 
   it("asks for the current password to change the password", async () => {
@@ -354,9 +355,9 @@ describe("Security page", () => {
     expect(await screen.findByText("No API keys yet.")).toBeInTheDocument();
   });
 
-  it("keeps the no-keys line in the centred column", async () => {
+  it("shows the no-keys line outside any right-hand column", async () => {
     vi.mocked(apiKeysApi.list).mockResolvedValue([]);
     renderPage();
-    expect(inSettingsColumn(await screen.findByText("No API keys yet."))).toBe(true);
+    expect(inAside(await screen.findByText("No API keys yet."))).toBe(false);
   });
 });

@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from bacpypes3.basetypes import EngineeringUnits
 
-from .models import ANALOG_TYPES, BINARY_TYPES, COMMANDABLE_TYPES, INPUT_TYPES, MULTISTATE_TYPES
+from .models import ANALOG_TYPES, BINARY_TYPES, COMMAND_FAILURE_TYPES, COMMANDABLE_TYPES, INPUT_TYPES, MULTISTATE_TYPES
 
 
 def finite_float(value) -> float:
@@ -153,6 +153,8 @@ def validate_alarming_config(
         low_enabled, high_enabled = alarm_limit_enable
         if (low_enabled and alarm_low_limit is None) or (high_enabled and alarm_high_limit is None):
             raise ValueError("A limit is enabled on this object's Alarming tab but has no value set")
+    if object_type in COMMAND_FAILURE_TYPES:
+        return  # alarms on Feedback_Value: no alarm value or limits to check
     if object_type in MULTISTATE_TYPES and alarm_values:
         number_of_states = len(state_text) if state_text else 0
         if any(not (1 <= int(v) <= number_of_states) for v in alarm_values):

@@ -24,6 +24,7 @@ from bacpack.models import (
     ObjectRuntime,
     get_or_create_settings,
 )
+from bacpack.fault_sequence_runner import FaultSequenceRunner
 from bacpack.simulation_runner import SimulationRunner
 from tests.sqlite_compat import drop_column
 
@@ -434,6 +435,7 @@ def test_every_table_a_runner_loads_has_a_trigger(session_factory):
 
     read = _tables_read(engine, BacnetConnectorRunner(session_factory, None, 1, client=None)._load)
     read |= _tables_read(engine, SimulationRunner(session_factory, None, 1)._load)
+    read |= _tables_read(engine, FaultSequenceRunner(session_factory, None, 1)._load)
     from bacpack.live_config import ObjectReloader
 
     reloader = ObjectReloader.__new__(ObjectReloader)

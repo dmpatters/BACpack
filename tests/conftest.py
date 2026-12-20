@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 from pathlib import Path
@@ -69,31 +70,57 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.xdist_group("bacnet-udp"))
 
 
-def udp_grouping_problem(option, workerinput, nodeid) -> str | None:
+def _claim_udp_group(run_dir: Path, worker: str) -> str:
+    """The worker that runs this run's bacnet-udp tests: the first to ask.
+    A finished file is linked into place, so a second worker never reads a
+    half-written one."""
+    owner = run_dir / "bacnet-udp-worker"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    draft = run_dir / f"bacnet-udp-worker.{worker}"
+    draft.write_text(worker, encoding="utf-8")
+    try:
+        os.link(draft, owner)
+    except FileExistsError:
+        pass
+    finally:
+        draft.unlink()
+    return owner.read_text(encoding="utf-8")
+
+
+def udp_grouping_problem(option, workerinput, run_dir: Path) -> str | None:
     """Why a test in a UDP file can't run safely here, or None.
 
     Spread over several xdist workers, UDP tests fail at random with a
     misleading "port already in use"; fail them with the reason instead.
-    xdist groups a test by suffixing its node id, so a loadgroup run without
-    the suffix means a pytest/xdist pairing broke the grouping.
+    Under --dist loadgroup the first worker to run one claims the group in
+    the run's shared temp folder; any other worker means the grouping broke.
+    The check reads no xdist internals, which change between releases.
     """
-    if getattr(option, "loadgroup", False):
-        if "@bacnet-udp" not in nodeid:
-            return "--dist loadgroup did not put this test in the bacnet-udp group: check the pytest/pytest-xdist versions"
+    if workerinput is None or workerinput.get("workercount", 1) <= 1:
         return None
-    if workerinput is not None and workerinput.get("workercount", 1) > 1:
+    if not getattr(option, "loadgroup", False):
         return (
             "run with -n auto --dist loadgroup: tests that serve BACnet on fixed UDP ports "
             "must share one worker, or they clash on the ports"
+        )
+    worker = workerinput["workerid"]
+    owner = _claim_udp_group(run_dir, worker)
+    if owner != worker:
+        return (
+            f"bacnet-udp tests ran on {owner} and {worker}: --dist loadgroup did not keep the group "
+            "on one worker; check the pytest/pytest-xdist versions"
         )
     return None
 
 
 @pytest.fixture(autouse=True)
-def _guard_udp_binds(request, monkeypatch):
+def _guard_udp_binds(request, monkeypatch, tmp_path_factory):
     if _in_udp_file(request.node):
+        # A worker's basetemp is <run>/popen-gwN: the parent is shared by the run's workers.
         problem = udp_grouping_problem(
-            request.config.option, getattr(request.config, "workerinput", None), request.node.nodeid
+            request.config.option,
+            getattr(request.config, "workerinput", None),
+            tmp_path_factory.getbasetemp().parent,
         )
         if problem:
             pytest.fail(problem, pytrace=False)
@@ -168,6 +195,19 @@ def session(session_factory):
         yield s
 
 
+@pytest.fixture(autouse=True)
+def _no_update_check_requests(request, monkeypatch):
+    """An app's lifespan starts the real checker; a long test would reach
+    GitHub. tests/test_update_check.py drives the real one over a fake transport."""
+    if request.module.__name__.endswith("test_update_check"):
+        return
+
+    async def no_request(self):
+        return None
+
+    monkeypatch.setattr("bacpack.update_check.UpdateChecker.check_once", no_request)
+
+
 @pytest.fixture()
 def web_client(tmp_path, _template_db, monkeypatch):
     from tests.fakes import FakeDeviceProcess
@@ -210,6 +250,16 @@ def _reset_device_clock():
     from bacpack import device_clock
 
     device_clock.uninstall()
+
+
+@pytest.fixture(autouse=True)
+def _reset_fault_cover():
+    """The pause a fault sequence puts on a point is process-wide: a test that
+    covers a point must not leave it covered for the next."""
+    yield
+    from bacpack import fault_cover
+
+    fault_cover.clear_all()
 
 
 @pytest.fixture(autouse=True)

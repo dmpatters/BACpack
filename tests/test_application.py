@@ -17,6 +17,7 @@ from bacpypes3.apdu import (
     APDU,
     AcknowledgeAlarmRequest,
     APCISequence,
+    DeviceCommunicationControlRequest,
     GetEventInformationACK,
     GetEventInformationRequest,
     ReadPropertyACK,
@@ -24,6 +25,7 @@ from bacpypes3.apdu import (
     ReadPropertyMultipleRequest,
     ReadPropertyRequest,
     SimpleAckPDU,
+    WhoIsRequest,
     WritePropertyMultipleError,
     WritePropertyMultipleRequest,
     WritePropertyRequest,
@@ -37,7 +39,7 @@ from bacpypes3.basetypes import (
 )
 from bacpypes3.constructeddata import Any
 from bacpypes3.errors import ExecutionError
-from bacpypes3.pdu import PDU
+from bacpypes3.pdu import PDU, Address
 from bacpypes3.primitivedata import CharacterString, Null, ObjectIdentifier, Real, Unsigned
 
 from bacpack import application
@@ -2870,3 +2872,130 @@ async def test_the_time_stamp_is_checked_before_the_event_state():
     with pytest.raises(ExecutionError) as raised:
         await _send(app, _ack(ai, time_stamp=TimeStamp(sequenceNumber=0), state="lowLimit"))
     assert _refusal(raised) == ("services", "invalidTimeStamp")
+
+
+@pytest.mark.asyncio
+async def test_a_restore_takes_a_misfitting_sequence_and_warns_of_the_step(session_factory, caplog):
+    app = _backup_app(session_factory)
+    with session_factory() as session:
+        doc = json.loads(export_device_backup(session.get(Device, 599001)))
+    target = next(o for o in doc["devices"][0]["objects"] if o["object_type"] == "analog-input")
+    target["fault_sequence"] = {"steps": [{"state": "high-alarm", "seconds": 60}]}  # alarming is off
+
+    with caplog.at_level(logging.WARNING, logger="bacpack"):
+        assert isinstance(await _restore(app, json.dumps(doc).encode()), SimpleAckPDU)
+
+    with session_factory() as session:
+        assert session.query(BacnetObject).filter_by(object_type="analog-input").one().fault_sequence
+    warned = [r.getMessage() for r in caplog.records if "step 1" in r.getMessage()]
+    assert len(warned) == 1 and target["name"] in warned[0]
+
+
+class _Wire:
+    """Confirmed requests into the real service access point, as the network
+    hands them up, with what the device sends back recorded."""
+
+    def __init__(self, app):
+        self.app = app
+        self.sent = []
+
+        async def send(apdu):
+            self.sent.append((str(apdu.pduDestination), type(apdu).__name__, apdu.apduInvokeID))
+
+        app.asap.request = send
+
+    async def request(self, req, invoke_id, source="10.0.0.9"):
+        req.apduInvokeID = invoke_id
+        req.pduSource = None
+        req.apduMaxSegs, req.apduMaxResp = 0, 5
+        req.apduSA = req.apduSeg = req.apduMor = False
+        encoded = req.encode()
+        encoded.apduInvokeID = invoke_id
+        pdu = encoded.encode()
+        pdu.pduSource = Address(source)
+        before = len(self.sent)
+        await self.app.asap.confirmation(pdu)
+        await asyncio.sleep(0.05)
+        return self.sent[before:]
+
+
+@pytest.mark.asyncio
+async def test_a_request_dropped_while_disabled_does_not_swallow_its_invoke_id():
+    device, objects = _device_and_objects()
+    app = build_application(device, objects)
+    wire = _Wire(app)
+    release = asyncio.Event()
+    answer_read = app.do_ReadPropertyRequest
+
+    async def held_read(apdu):
+        await release.wait()
+        await answer_read(apdu)
+
+    def read():
+        return ReadPropertyRequest(
+            objectIdentifier=ObjectIdentifier("analog-input,1"), propertyIdentifier="present-value"
+        )
+
+    # Another client's read, still being answered while the rest happens.
+    app.do_ReadPropertyRequest = held_read
+    other = asyncio.create_task(wire.request(read(), 1, source="10.0.0.8"))
+    await asyncio.sleep(0.05)
+    app.do_ReadPropertyRequest = answer_read
+
+    await wire.request(DeviceCommunicationControlRequest(enableDisable="disable"), 1)
+    assert await wire.request(read(), 1) == []  # dropped, nothing on the wire
+    assert [str(tr.pdu_address) for tr in app.asap.serverTransactions] == ["10.0.0.8"]
+    await app.indication(WhoIsRequest())  # unconfirmed: no transaction to discard
+
+    enabled = await wire.request(DeviceCommunicationControlRequest(enableDisable="enable"), 1)
+    assert enabled == [("10.0.0.9", "SimpleAckPDU", 1)]
+
+    release.set()
+    await other
+    assert ("10.0.0.8", "ComplexAckPDU", 1) in wire.sent
+
+
+@pytest.mark.asyncio
+async def test_a_slow_reinitialize_device_is_answered_once(monkeypatch):
+    device, objects = _device_and_objects()
+    app = build_application(device, objects)
+    app.asap.applicationTimeout = 100  # ms; upstream's 3 s, shortened
+    wire = _Wire(app)
+    runs = []
+
+    async def slow(apdu, state):
+        runs.append(state)
+        await asyncio.sleep(0.4)
+        await app.response(SimpleAckPDU(context=apdu))
+
+    monkeypatch.setattr(app, "_reinitialize", slow)
+
+    def end_restore():
+        return ReinitializeDeviceRequest(reinitializedStateOfDevice="endRestore")
+
+    first = asyncio.create_task(wire.request(end_restore(), 1))
+    await asyncio.sleep(0.2)
+    await wire.request(end_restore(), 1)  # the client's retry
+    await first
+    assert runs == ["endRestore"]
+    assert wire.sent == [("10.0.0.9", "SimpleAckPDU", 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_cannot_be_decoded_does_not_hold_its_invoke_id():
+    device, objects = _device_and_objects()
+    app = build_application(device, objects)
+    assert app.asap.applicationTimeout == 3000  # ms, how long an unanswered request blocks its ID
+    app.asap.applicationTimeout = 100
+    wire = _Wire(app)
+    malformed = PDU(bytes([0x00, 0x05, 1, 12, 0x0C, 0x00]))  # a ReadProperty cut short
+    malformed.pduSource = Address("10.0.0.9")
+    try:
+        await app.asap.confirmation(malformed)
+    except Exception:  # upstream may raise; either way nothing answers it
+        pass
+    await asyncio.sleep(0.3)
+    sent = await wire.request(
+        ReadPropertyRequest(objectIdentifier=ObjectIdentifier("analog-input,1"), propertyIdentifier="present-value"), 1
+    )
+    assert sent == [("10.0.0.9", "ComplexAckPDU", 1)]

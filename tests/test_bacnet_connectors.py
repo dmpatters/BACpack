@@ -2379,3 +2379,168 @@ async def test_removing_a_proxy_mapping_leaves_a_local_sequence_running(session_
     assert fault_cover.get(_row_id(session_factory)) is not None
     assert _slot(obj, 10) == 5.0 and _slot(obj, 8) == 68.0  # the mirror was left as it was
     assert getattr(obj, "_proxy_forward", None) is None
+
+
+def _move_mapping(session_factory, mapping_id):
+    """Delete the mapping and add the same one on a second analog value; SQLite
+    gives the new row the old id."""
+    with session_factory() as session:
+        old = session.get(ConnectorMapping, mapping_id)
+        other = BacnetObject(device_id=1, object_type="analog-value", instance_number=2, name="Other")
+        fields = dict(
+            connector_id=old.connector_id, remote_object_type=old.remote_object_type,
+            remote_object_instance=old.remote_object_instance, remote_property=old.remote_property,
+            direction=old.direction,
+        )
+        session.delete(old)
+        session.flush()
+        new = ConnectorMapping(object=other, **fields)
+        session.add_all([other, new])
+        session.commit()
+        assert new.id == mapping_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["proxy", "read"])
+async def test_a_mapping_id_reused_on_another_object_releases_the_first(session_factory, direction):
+    ids = _setup_proxy(session_factory, direction=direction)
+    with session_factory() as session:
+        device = session.get(Device, 1)
+        app = build_application(
+            device,
+            [*device.objects, BacnetObject(object_type="analog-value", instance_number=2, name="Other")],
+        )
+    first, second = _live(app), app.get_object_id(ObjectIdentifier(("analog-value", 2)))
+    client = FakeClient()
+    client.values = {REMOTE_AV: Real(50.0), REMOTE_AV_ARRAY: _remote_array(p8=72.0)}
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+
+    _move_mapping(session_factory, ids["mapping"])
+    runner.mark_changed()
+    runner._due.clear()
+    await _run(runner)
+
+    assert getattr(first, "_proxy_forward", None) is None
+    assert _slot(first, 8) is None and _slot(first, 10) is None
+    if direction == "proxy":
+        assert second._proxy_forward is not None
+    else:
+        assert _slot(second, 10) == 50.0
+
+
+def _two_points(session_factory):
+    with session_factory() as session:
+        device = session.get(Device, 1)
+        app = build_application(
+            device,
+            [*device.objects, BacnetObject(object_type="analog-value", instance_number=2, name="Other")],
+        )
+    return app, _live(app), app.get_object_id(ObjectIdentifier(("analog-value", 2)))
+
+
+async def _poll_in_flight(runner, client):
+    """Start a poll that waits on the returned gate; later reads don't."""
+    gate = client.read_gate = asyncio.Event()
+    runner._due.clear()
+    await runner.tick()
+    await asyncio.sleep(0.01)
+    client.read_gate = None
+    return gate
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True], ids=["read", "read-failed"])
+async def test_a_proxy_poll_in_flight_leaves_a_released_object_alone(session_factory, fails):
+    ids = _setup_proxy(session_factory)
+    app, first, _second = _two_points(session_factory)
+    client = FakeClient()
+    client.values = {REMOTE_AV: Real(50.0), REMOTE_AV_ARRAY: _remote_array(p8=72.0)}
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    gate = await _poll_in_flight(runner, client)
+
+    _move_mapping(session_factory, ids["mapping"])
+    runner.mark_changed()
+    await runner.tick()
+    released = (_slot(first, 8), first.reliability)
+    if fails:
+        client.fail = ClientError("no answer", kind="transport")
+    gate.set()
+    await runner.idle()
+
+    assert (_slot(first, 8), first.reliability) == released
+    assert released[0] is None
+
+
+@pytest.mark.asyncio
+async def test_a_read_in_flight_does_not_feed_an_object_its_mapping_left(session_factory):
+    ids = _setup_proxy(session_factory, direction="read")
+    app, first, second = _two_points(session_factory)
+    client = FakeClient()
+    client.values = {REMOTE_AV: Real(50.0)}
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    gate = await _poll_in_flight(runner, client)
+
+    _move_mapping(session_factory, ids["mapping"])
+    runner.mark_changed()
+    await runner.tick()
+    gate.set()
+    await runner.idle()
+
+    assert _slot(first, 10) is None
+    runner._due.clear()
+    await _run(runner)
+    assert _slot(second, 10) == 50.0 and _slot(first, 10) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["read", "read-failed", "point-error"])
+async def test_a_read_in_flight_leaves_another_connectors_mapping_alone(session_factory, outcome):
+    ids = _setup_proxy(session_factory, direction="read")
+    with session_factory() as session:
+        device = session.get(Device, 1)
+        session.add(BacnetObject(device=device, object_type="analog-value", instance_number=2, name="Other"))
+        session.add(Connector(
+            name="Second", type="bacnet", url="", device=device, remote_device_instance=3,
+            poll_interval_seconds=60, timeout_seconds=1, remote_address="10.0.0.3",
+        ))
+        session.commit()
+        app = build_application(device, list(device.objects))
+    first, second = _live(app), app.get_object_id(ObjectIdentifier(("analog-value", 2)))
+    client = FakeClient()
+    client.values = {REMOTE_AV: Real(50.0)}
+    runner = BacnetConnectorRunner(session_factory, app, 1, client=client)
+    await _run(runner)
+    gate = await _poll_in_flight(runner, client)
+
+    # The first connector's mapping goes, and the second's gets its id.
+    with session_factory() as session:
+        old = session.get(ConnectorMapping, ids["mapping"])
+        session.delete(old)
+        session.flush()
+        other = session.query(Connector).filter_by(name="Second").one()
+        new = ConnectorMapping(
+            connector=other, object=session.query(BacnetObject).filter_by(name="Other").one(),
+            remote_object_type="analog-value", remote_object_instance=5,
+            remote_property="present-value", direction="read",
+        )
+        session.add(new)
+        session.commit()
+        assert new.id == ids["mapping"]
+        other_id = other.id
+    runner.mark_changed()
+    await runner.tick()
+    await runner._running[other_id]
+    assert _slot(second, 10) == 50.0
+
+    if outcome == "read-failed":
+        client.fail = ClientError("no answer", kind="transport")
+    elif outcome == "point-error":
+        client.values = {}
+    gate.set()
+    await runner.idle()
+
+    assert _slot(first, 10) is None and _slot(second, 10) == 50.0
+    assert runner._fed == {ids["mapping"]: ("analog-value", 2)}

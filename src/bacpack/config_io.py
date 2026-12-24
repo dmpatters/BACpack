@@ -484,10 +484,10 @@ def sync_objects_for_device(
     `new_ids`: a dry run's id plan, shared by every device a config sync
     plans, so each device's new objects get the ids left after the devices
     before it. Every object written ends stopped (`stop_reason` says why on a
-    running one); a sequence is checked for fit only where it is new or
-    changed, and stored in its normalized form."""
+    running one); a sequence is stored in its normalized form, and the
+    summary has `notes` for any that doesn't fit its point."""
     existing_by_identifier = {(o.object_type, o.instance_number): o for o in device.objects}
-    object_rows = prepare_sequences(object_rows, existing_by_identifier)
+    object_rows, notes = prepare_sequences(object_rows, existing_by_identifier)
     seen = {(row["object_type"], row["instance_number"]) for row in object_rows}
     created, updated, deleted = [], [], []
 
@@ -573,15 +573,16 @@ def sync_objects_for_device(
         if problem is not None:
             raise ConfigImportError(problem)
 
-    return {"created": created, "updated": updated, "deleted": deleted}
+    summary = {"created": created, "updated": updated, "deleted": deleted}
+    return {**summary, "notes": notes} if notes else summary
 
 
-def prepare_sequences(object_rows: List[dict], existing_by_identifier: dict) -> List[dict]:
-    """`object_rows` with each sequence normalized. One that is new or
-    changed must fit its point (ConfigImportError otherwise); one equal to
-    the saved sequence is let through, so a file exported before a later
-    misfit still imports."""
-    prepared = []
+def prepare_sequences(object_rows: List[dict], existing_by_identifier: dict) -> tuple[List[dict], List[dict]]:
+    """`object_rows` with each sequence normalized (a malformed one is
+    refused), and a note per step or setting that no longer fits its point.
+    A file may hold such a sequence (the point changed after it was saved):
+    it is taken as it is and the step runs as a normal step."""
+    prepared, notes = [], []
     for row in object_rows:
         sequence = row.get("fault_sequence")
         if sequence is None:
@@ -589,21 +590,20 @@ def prepare_sequences(object_rows: List[dict], existing_by_identifier: dict) -> 
             continue
         normalized = fault_sequence.normalize(sequence)
         existing = existing_by_identifier.get((row["object_type"], row["instance_number"]))
-        saved = existing.fault_sequence if existing is not None else None
-        if saved is None or fault_sequence.normalize(saved) != normalized:
-            as_saved = (
-                {**object_config.row_from_object(existing), **row}
-                if existing is not None
-                else object_config.row_from_object(BacnetObject(**row))
-            )
-            try:
-                fault_sequence.check_fit(row["object_type"], as_saved, normalized)
-            except ValueError as exc:
-                raise ConfigImportError(
-                    f"{row['object_type']}:{row['instance_number']}: fault_sequence: {exc}"
-                ) from exc
+        as_saved = (
+            {**object_config.row_from_object(existing), **row}
+            if existing is not None
+            else object_config.row_from_object(BacnetObject(**row))
+        )
+        notes += [
+            {
+                "object_type": row["object_type"], "instance": row["instance_number"],
+                "name": as_saved["name"], "note": note,
+            }
+            for note in fault_sequence.misfits(row["object_type"], as_saved, normalized)
+        ]
         prepared.append({**row, "fault_sequence": normalized})
-    return prepared
+    return prepared, notes
 
 
 def _plan_trend_log_identities(
@@ -671,13 +671,6 @@ def sync_config(
         {row["id"]: row["name"] for row in parsed_devices}, {i: d.name for i, d in existing_devices.items()}
     )
     _check_planned_links(session, parsed_devices, existing_devices.keys())
-    # Every sequence is checked for fit before the first write.
-    for device_row in parsed_devices:
-        held = existing_devices.get(device_row["id"])
-        prepare_sequences(
-            device_row["objects"],
-            {(o.object_type, o.instance_number): o for o in held.objects} if held is not None else {},
-        )
     seen_ids = set()
     devices_created, devices_updated, devices_deleted = [], [], []
     objects_by_device: dict[int, dict] = {}

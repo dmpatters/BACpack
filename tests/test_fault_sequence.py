@@ -324,3 +324,14 @@ def test_position_at_a_boundary_is_the_next_step():
     assert fault_sequence.position(_STEPS, 60.0, loop=False) == (1, 0.0)
     assert fault_sequence.position(_STEPS, 90.0, loop=True) == (2, 0.0)
     assert fault_sequence.position(_STEPS, 0.0, loop=True) == (0, 0.0)
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), 10**400, [1], {"a": 1}], ids=str)
+def test_shape_refuses_a_value_that_is_no_number_or_text(value):
+    with pytest.raises(ValueError, match="value step's value must be"):
+        fault_sequence.check_shape(_with_step(state="value", value=value))
+
+
+@pytest.mark.parametrize("value", ["active", True, 0, -2.5])
+def test_shape_takes_a_value_of_text_or_a_finite_number(value):
+    fault_sequence.check_shape(_with_step(state="value", value=value))

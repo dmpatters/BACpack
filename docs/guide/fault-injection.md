@@ -33,3 +33,4 @@ A proxy point (one a BACnet connector maps to a real controller) can run its seq
 - A JSON config export carries each point's sequence, stopped. Tick **Start running sequences after import** on the Config page to record the ones playing, and the import then asks whether to start them. It says how many send to real controllers.
 - A CSV export carries the steps too. A CSV import, a BACnet restore and an import with the box unticked leave sequences stopped.
 - Cloning a live controller doesn't copy sequences: it reads the controller, which has none.
+- A sequence in a file that no longer fits its point is imported.  Those steps run as normal steps, and the preview lists them.

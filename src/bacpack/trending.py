@@ -13,6 +13,7 @@ import csv
 import datetime as dt
 import io
 import logging
+import math
 import threading
 import time
 import weakref
@@ -759,8 +760,9 @@ class TrendSampler:
         self._interval_objects: Dict[int, object] = {}
         # object_id -> (live object, callback), for unregistering.
         self._cov_hooks: Dict[int, tuple] = {}
-        # object_id -> last recorded value, for the covIncrement filter.
-        self._cov_last_recorded: Dict[int, float] = {}
+        # object_id -> last recorded value (None: none yet), for the
+        # covIncrement filter.
+        self._cov_last_recorded: Dict[int, Optional[float]] = {}
 
     def start(self) -> None:
         self.resync()
@@ -867,7 +869,11 @@ class TrendSampler:
             if now < due_at:
                 continue
             try:
-                samples.append((object_id, _numeric_present_value(self._interval_objects[object_id])))
+                value = _numeric_present_value(self._interval_objects[object_id])
+                # A client can write NaN: it can't be stored, and one in a
+                # batch would fail every other log's row with it.
+                if math.isfinite(value):
+                    samples.append((object_id, value))
             except Exception:
                 # One failing object mustn't stop the tick; its due time still
                 # advances so it isn't retried (and logged) every second.
@@ -900,15 +906,21 @@ class TrendSampler:
         builds COV detection on the first SubscribeCOV, so with no
         subscribers it never runs.
         """
-        starting_value = _numeric_present_value(live_obj)
+        starting_value: Optional[float] = _numeric_present_value(live_obj)
+        # None: no reference yet, so the first number seen is recorded. A NaN
+        # reference would compare unequal to, and no distance from, anything.
+        if not math.isfinite(starting_value):
+            starting_value = None
         increment = getattr(live_obj, "covIncrement", None)
 
         def _on_change(old_value, new_value) -> None:
             # Runs synchronously inside the property setter: filter inline,
             # defer the DB write.
             new_numeric = _numeric_present_value(live_obj)
+            if not math.isfinite(new_numeric):
+                return
             last = self._cov_last_recorded[object_id]
-            significant = (
+            significant = last is None or (
                 abs(new_numeric - last) >= increment if increment is not None else new_numeric != last
             )
             if not significant:
@@ -918,7 +930,7 @@ class TrendSampler:
 
         return _on_change, starting_value
 
-    async def _record_cov_sample(self, object_id: int, value: float, previous: float) -> None:
+    async def _record_cov_sample(self, object_id: int, value: float, previous: Optional[float]) -> None:
         clock_offset = device_clock.offset()
         try:
             # Also keeps two quick COV changes from committing swapped.

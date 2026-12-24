@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional
 
+from bacpypes3.apdu import ErrorRejectAbortNack
 from bacpypes3.primitivedata import ObjectIdentifier
 from sqlalchemy import func, or_, select
 
@@ -30,6 +31,7 @@ from .bacnet import (
     feed_slot_content,
     restore_feed_slot,
 )
+from .bacnet_client import error_text
 from .bacnet_connector_types import ProxyTarget, remote_key
 from .bacnet_proxy import clear_mirror, set_reliability
 from .fault_sequence_remote import RemoteFaultInjector
@@ -92,6 +94,11 @@ class _Tracked:
     # and mapped point say whether the target moved, and the first cleanup
     # attempt after a move goes through it.
     remote_target: Optional[ProxyTarget] = None
+    # A run that waits for its controller before its first step retakes
+    # start_value then: the copy didn't hold the controller's value before.
+    # A later wait keeps it, as the copy may hold what a step wrote.
+    waited: bool = False
+    controller_seen: bool = False
     extra: dict = field(default_factory=dict)
 
 
@@ -554,11 +561,11 @@ class FaultSequenceRunner:
         if tracked.sequence["target"] != normalized["target"]:
             return True
         target = self._proxy_target(tracked)
-        if target is None:
-            return False
         if tracked.mode == "local":
             # A proxy added after the sequence fell back to local.
-            return normalized["target"] == "controller"
+            return normalized["target"] == "controller" and (target is not None or self._has_proxy_mapping(tracked))
+        if target is None or tracked.remote_target is None:
+            return False  # gone, or still waiting for its first one
         return remote_key(target.config, target.mapping) != self._remote_key(tracked)
 
     @staticmethod
@@ -566,20 +573,30 @@ class FaultSequenceRunner:
         remote = tracked.remote_target
         return None if remote is None else remote_key(remote.config, remote.mapping)
 
+    def _has_proxy_mapping(self, tracked: _Tracked) -> bool:
+        runner = self.connector_runner
+        return runner is not None and runner.has_proxy_mapping(tracked.object_type, tracked.instance)
+
     def _proxy_gone(self, tracked: _Tracked) -> bool:
+        """The proxy this run commands has gone: disabled, deleted or changed
+        to read. A run still waiting for one ends only with the mapping."""
         runner = self.connector_runner
         return (
             runner is not None
             and runner.proxies_synced
             and runner.proxy_target(tracked.object_type, tracked.instance) is None
+            and (tracked.remote_target is not None or not self._has_proxy_mapping(tracked))
         )
 
-    def _begin(self, loaded: _Loaded, normalized: dict, live, now: float) -> _Tracked:
-        start_value = None
+    @staticmethod
+    def _start_value(object_type: str, live) -> Any:
+        """What a normal step goes back to on a point with no limits."""
         try:
-            start_value = float(live.presentValue) if loaded.object_type.startswith("analog-") else live.presentValue
+            return float(live.presentValue) if object_type.startswith("analog-") else live.presentValue
         except (TypeError, ValueError):
-            pass
+            return None
+
+    def _begin(self, loaded: _Loaded, normalized: dict, live, now: float) -> _Tracked:
         tracked = _Tracked(
             object_id=loaded.object_id,
             object_type=loaded.object_type,
@@ -590,11 +607,13 @@ class FaultSequenceRunner:
             token=loaded.token,
             started_at=now,
             saved=feed_slot_content(live),
-            start_value=start_value,
+            start_value=self._start_value(loaded.object_type, live),
             status=fault_sequence_state.fresh_status(self._owes(loaded.object_id)),
         )
         target = self._proxy_target(tracked) if normalized["target"] == "controller" else None
-        if target is not None:
+        if normalized["target"] == "controller" and (target is not None or self._has_proxy_mapping(tracked)):
+            # With no usable target yet it waits: a local copy played in its
+            # place would look like the controller being exercised.
             tracked.mode = "controller"
             tracked.remote_target = target
         if self._injector is not None:
@@ -633,8 +652,16 @@ class FaultSequenceRunner:
             tracked.started_at = now
             tracked.applied = -1
             tracked.status["waiting"] = "controller"
+            tracked.waited = not tracked.controller_seen
             await self._write_status(tracked)
             return
+        if tracked.waited:
+            tracked.start_value = self._start_value(tracked.object_type, live)
+            # The point the steps will go to: a mapping moved before the first
+            # write must rebuild, or start_value stays the old point's.
+            tracked.remote_target = self._proxy_target(tracked)
+            tracked.waited = False
+        tracked.controller_seen = True
         elapsed = now - tracked.started_at - sequence["start_offset_s"]
         ended = False
         into = 0.0
@@ -783,6 +810,8 @@ class FaultSequenceRunner:
     async def _give_back(self, tracked: _Tracked, live, cover: Optional[fault_cover.Cover]) -> None:
         """Clear what the sequence set; an in-service point also gets the
         value its driver last asked for, or what it held at the start."""
+        if tracked.mode == "controller" and tracked.remote_target is None:
+            return  # it waited for a controller and wrote nothing
         injector = self._injector
         if not (tracked.mode == "controller" and injector is not None and injector.holds(tracked.object_id, "reliability")):
             # A controller still holding the fault keeps the copy showing it.
@@ -791,9 +820,20 @@ class FaultSequenceRunner:
         if live.outOfService or tracked.mode == "controller":
             return  # a proxy's value is the controller's, mirrored
         if cover is not None and cover.last_driver[0]:
-            await apply_feed_value(live, cover.last_driver[1], forward=False)
-        else:
-            restore_feed_slot(live, tracked.saved)
+            try:
+                await apply_feed_value(live, cover.last_driver[1], forward=False)
+                return
+            # A driver's value the point refuses (the cover swallowed it
+            # unchecked) mustn't stop the teardown or restart half done.
+            # bacpypes3's ErrorRejectAbortNack is a BaseException.
+            except (Exception, ErrorRejectAbortNack) as exc:
+                ref = log_names.object_ref(tracked.object_type, tracked.instance, tracked.name)
+                logger.warning(
+                    "device %d: %s refused the value its driver last asked for (%s); "
+                    "put back what it held before the sequence",
+                    self.device_id, ref, error_text(exc),
+                )
+        restore_feed_slot(live, tracked.saved)
 
     async def _clear_run(self, object_id: int, token: int, reason: str) -> None:
         await fault_sequence_state.clear_run_if_token(self.session_factory, object_id, token, reason)

@@ -1021,3 +1021,69 @@ async def test_a_local_stop_asks_the_connector_for_a_poll_after_the_cover_is_lif
 
     assert connector.asked == [("analog-value", 1)]
     assert fault_cover.get(object_id) is None
+
+
+_MSV = dict(
+    object_type="multi-state-value", instance_number=1, name="MSV-1", state_text=["Off", "Low", "High"],
+    relinquish_default="1",
+)
+_ALARM_STATE = ("value", 600, {"value": 3})
+
+
+async def _msv_under_a_sequence(session_factory, sequence):
+    from bacpack.bacnet import write_feed_value
+
+    object_id = _add(session_factory, **_MSV, fault_sequence=sequence)
+    app = await _app(session_factory)
+    live = _live(app, "multi-state-value")
+    await write_feed_value(live, 2)
+    clock = _Clock(1000.0)
+    runner = _runner(session_factory, app, clock)
+    _start(session_factory, runner, object_id)
+    await runner.tick()
+    await write_feed_value(live, 0)  # no such state: the cover takes it unchecked
+    return object_id, live, clock, runner
+
+
+def _state_of_slot_10(live):
+    pv = live.priorityArray[9]
+    return None if pv.null is not None else int(pv.unsigned)
+
+
+async def test_stop_completes_when_the_point_refuses_the_drivers_value(session_factory, caplog):
+    object_id, live, _clock, runner = await _msv_under_a_sequence(session_factory, _steps(_ALARM_STATE))
+    with caplog.at_level(logging.WARNING, logger="bacpack.fault_sequence"):
+        _stop(session_factory, runner, object_id)
+        await runner.tick()
+        await runner.tick()
+
+    assert _state_of_slot_10(live) == 2  # what it held before Start
+    assert fault_cover.get(object_id) is None
+    assert len([r for r in caplog.records if "refused" in r.getMessage()]) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def test_a_sequence_that_ends_completes_when_the_drivers_value_is_refused(session_factory, caplog):
+    object_id, live, clock, runner = await _msv_under_a_sequence(session_factory, _steps(("value", 5, {"value": 3})))
+    with caplog.at_level(logging.INFO, logger="bacpack.fault_sequence"):
+        clock.t = 1006.0
+        await runner.tick()
+        await runner.tick()
+
+    assert _state_of_slot_10(live) == 2
+    assert _runtime(session_factory, object_id).fault_sequence_run is False
+    assert not [r for r in caplog.records if "started" in r.getMessage()]
+
+
+async def test_a_restart_with_a_start_offset_plays_after_a_refused_value(session_factory, caplog):
+    object_id, live, clock, runner = await _msv_under_a_sequence(session_factory, _steps(_ALARM_STATE))
+    _do(session_factory, object_id, lambda obj: setattr(
+        obj, "fault_sequence", _steps(("value", 600, {"value": 1}), start_offset_s=5)))
+    runner.mark_changed()
+    with caplog.at_level(logging.ERROR, logger="bacpack.fault_sequence"):
+        await runner.tick()
+        clock.t = 1006.0
+        await runner.tick()
+
+    assert _state_of_slot_10(live) == 1
+    assert not caplog.records

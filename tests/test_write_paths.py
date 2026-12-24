@@ -1124,3 +1124,25 @@ async def test_an_input_has_no_priority_array_attribute(object_type, extra):
     # declared-but-None one (what MSV once was).
     obj = build_bacnet_object(BacnetObject(object_type=object_type, instance_number=1, name="X-1", **extra))
     assert not hasattr(obj, "priorityArray")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "object_type, fields, legal, refused",
+    [
+        ("binary-input", {}, 1.0, 5.0),
+        ("multi-state-input", {"state_text": ["Off", "Low", "High"]}, 3.0, 5.0),
+        ("multi-state-input", {"state_text": ["Off", "Low", "High"]}, 2.0, 0.0),
+    ],
+)
+async def test_a_feed_value_an_input_would_refuse_is_not_assigned(object_type, fields, legal, refused):
+    obj = build_bacnet_object(BacnetObject(object_type=object_type, instance_number=1, name="P-1", **fields))
+    await write_feed_value(obj, legal)
+    before = obj.presentValue
+
+    with pytest.raises(PropertyError):
+        await write_feed_value(obj, refused)
+
+    assert obj.presentValue == before
+    await write_feed_value(obj, None)  # a relinquish still goes to the class default
+    assert obj.presentValue == (1 if object_type.startswith("multi") else 0)

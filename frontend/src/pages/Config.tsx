@@ -12,7 +12,7 @@ import Card from "../components/Card";
 import WithAside from "../components/WithAside";
 import { ActionStatus, ErrorBlock } from "../components/AsyncState";
 import ImportPlan, { importPlanSummary, type PlanGroup } from "../components/ImportPlan";
-import { plural } from "../utils/text";
+import { objectId, plural } from "../utils/text";
 import { cleanupsDroppedText } from "../utils/faultSequence";
 import { usePageTitle } from "../utils/usePageTitle";
 
@@ -217,6 +217,19 @@ export default function Config() {
               ...connectorGroups(plan),
             ]}
           />
+          {Object.values(plan.objects).some((s) => s.notes) && (
+            <Callout tone="info" lead="Some sequences don't fit their point.">
+              <ul>
+                {Object.entries(plan.objects).flatMap(([id, s]) =>
+                  (s.notes ?? []).map((n) => (
+                    <li key={`${id}-${objectId(n.object_type, n.instance)}-${n.note}`}>
+                      {`Device ${id} ${objectId(n.object_type, n.instance)} ${n.name}: ${n.note}`}
+                    </li>
+                  ))
+                )}
+              </ul>
+            </Callout>
+          )}
           {Object.keys(plan.needs_credentials).length > 0 && (
             <Callout tone="info" lead="Needs credentials.">
               Set them on the Connectors page after applying.

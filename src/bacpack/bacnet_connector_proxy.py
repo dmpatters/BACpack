@@ -40,6 +40,7 @@ class ProxyMixin:
     runner."""
 
     _remote_commandable: Dict[int, bool]
+    _proxies: Dict[int, tuple]
     _proxy_remote: Dict[int, tuple]
     _due: Dict[int, float]
     _reread: Set[int]
@@ -55,7 +56,12 @@ class ProxyMixin:
             for mapping in config.reads
             if mapping.direction == "proxy"
         }
-        for mapping_id in [i for i in self._proxies if i not in live]:
+        # By object too: SQLite hands a deleted mapping's id to the next new
+        # one, which may name another object.
+        for mapping_id in [
+            i for i, fed in self._proxies.items()
+            if i not in live or (live[i][1].object_type, live[i][1].instance) != fed
+        ]:
             object_type, instance = self._proxies.pop(mapping_id)
             self._forwarded_at.pop(mapping_id, None)
             self._remote_commandable.pop(mapping_id, None)
@@ -151,9 +157,10 @@ class ProxyMixin:
         obj = self._local(mapping.object_type, mapping.instance)
         if obj is None:
             return NOT_LIVE
-        if mapping.id not in self._proxies:
-            # Deleted, disabled or switched to read while this poll was in
-            # flight: _sync_proxies already cleared it, don't mirror again.
+        if self._proxies.get(mapping.id) != (mapping.object_type, mapping.instance):
+            # Deleted, disabled, switched to read or its id reused on another
+            # object while this poll was in flight: _sync_proxies already
+            # cleared it, don't mirror again.
             return status["read_errors"].get(str(mapping.id))
         if self._proxy_remote.get(mapping.id) != remote_key(config, mapping):
             # Retargeted while this poll was in flight: what came back is the

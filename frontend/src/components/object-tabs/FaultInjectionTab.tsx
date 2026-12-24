@@ -102,6 +102,8 @@ export default function FaultInjectionTab({ deviceId, obj }: { deviceId: number;
 
   const status = obj.fault_sequence_status ?? null;
   const running = status?.running ?? false;
+  // A pending cleanup clears on the server's own time, after the run has ended.
+  const polling = running || (status?.cleanup_pending ?? false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["objects", deviceId] });
   // Puts one object's fresh state into the cached list, without refetching it.
   const put = (fresh: BacnetObjectDTO) =>
@@ -126,7 +128,7 @@ export default function FaultInjectionTab({ deviceId, obj }: { deviceId: number;
   // is re-read, this one object, on a timer. A stopped device plays nothing
   // and a hidden page needs no reading.
   useEffect(() => {
-    if (!running || !deviceRuns || !tabShown) return;
+    if (!polling || !deviceRuns || !tabShown) return;
     const poll = () => {
       if (document.hidden) return;
       const before = changes.current;
@@ -143,7 +145,7 @@ export default function FaultInjectionTab({ deviceId, obj }: { deviceId: number;
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [running, deviceRuns, tabShown, deviceId, obj.id]);
+  }, [polling, deviceRuns, tabShown, deviceId, obj.id]);
 
   // When this status was read: the step's elapsed seconds count on from here
   // by the browser's clock.

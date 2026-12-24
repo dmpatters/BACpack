@@ -521,3 +521,26 @@ describe("Config file changed on disk", () => {
     expect((document.querySelector('input[type="file"]') as HTMLInputElement).files).toHaveLength(0);
   });
 });
+
+describe("Config import notes", () => {
+  beforeEach(() => {
+    vi.mocked(configApi.import).mockReset();
+  });
+
+  it("lists the steps that don't fit their point", async () => {
+    const user = userEvent.setup();
+    vi.mocked(configApi.import).mockResolvedValueOnce(
+      plan("abc", [], {
+        objects: {
+          "599001": {
+            created: ["analog-value:1"], updated: [], deleted: [],
+            notes: [{ object_type: "analog-value", instance: 1, name: "AV-1", note: "step 1: no alarm here" }],
+          },
+        },
+      })
+    );
+    renderConfig();
+    await previewFile(user);
+    expect(await screen.findByText("Device 599001 analog-value:1 AV-1: step 1: no alarm here")).toBeInTheDocument();
+  });
+});

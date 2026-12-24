@@ -348,6 +348,19 @@ describe("FaultInjectionTab", () => {
       expect(objectsApi.get).toHaveBeenCalledTimes(2);
     });
 
+    it("keeps reading while a controller cleanup is pending", async () => {
+      vi.mocked(liveApi.object).mockResolvedValue({
+        object_id: 5, object_type: "analog-value", instance: 1, present_value: 21.4,
+        priority_array: [...Array(7).fill(null), 50, ...Array(8).fill(null)],
+        controlling_priority: 8, relinquish_default: null, status_flags: [], event_state: "normal",
+        reliability: null, out_of_service: false, read_at: "2026-11-27T14:00:00+00:00",
+      });
+      renderTab(withStatus({ cleanup_pending: true }));
+      await screen.findByText("Priority 8 holds a value; a step can't take effect under it");
+      await advance(3100);
+      expect(objectsApi.get).toHaveBeenCalledWith(599002, 5);
+    });
+
     it("reads nothing when it is not running", async () => {
       renderTab(makeObj());
       await advance(10000);

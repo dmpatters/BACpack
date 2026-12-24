@@ -78,6 +78,12 @@ def fingerprint(qualified_name: str) -> str:
 # code BACpack overrides or relies on: re-review it (see OVERRIDES /
 # DEPENDS_ON in bacpypes3_compat.py for why), then paste the new hash.
 FINGERPRINTS = {
+    "bacpypes3.appservice.ApplicationServiceAccessPoint.__init__": "2ee9c48481460ff2",
+    "bacpypes3.appservice.ApplicationServiceAccessPoint.confirmation": "2f1bfd55cc97ecd4",
+    "bacpypes3.appservice.SSM.restart_timer": "8e677fce3f2544dd",
+    "bacpypes3.appservice.SSM.set_state": "24138ee807d110cf",
+    "bacpypes3.appservice.ServerSSM.set_state": "5a55c3463e380355",
+    "bacpypes3.appservice.ServerSSM.await_response": "0c55352d0a66fc52",
     "bacpypes3.app.Application.add_object": "7ae5febd9678275b",
     "bacpypes3.app.Application.get_object_id": "96005fec25366cf5",
     "bacpypes3.app.Application.get_services_supported": "10ef3d48345be2b7",
@@ -298,7 +304,7 @@ def test_import_time_swaps_are_installed():
     assert upstream_schedule.match_date_range is bacpypes3_compat._match_date_range_with_wildcards
     assert upstream_schedule.Null is bacpypes3_compat._ScheduleNull
     assert upstream_event.TimeStamp is bacpypes3_compat._DateTimeStamp
-    assert upstream_event.EventAlgorithm._execute is bacpypes3_compat._execute_without_fault_algorithm
+    assert upstream_event.EventAlgorithm._execute is bacpypes3_compat._execute_fault_first
     assert upstream_object.Object.propertyList.fget is bacpypes3_compat._property_list_without_required
     assert upstream_object.inspect.getattr_static is bacpypes3_compat.getattr_static
     assert upstream_object.inspect.iscoroutinefunction is inspect.iscoroutinefunction

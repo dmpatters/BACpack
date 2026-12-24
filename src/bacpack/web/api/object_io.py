@@ -283,12 +283,14 @@ def _apply_rows(
     # The ids the inserts will get, so a defaulted Trend Log instance is
     # compared now; the apply checks again after its flush.
     try:
-        rows = prepare_sequences(rows, {})
+        rows, notes = prepare_sequences(rows, {})
     except ConfigImportError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     new_ids = NewObjectIds(session)
     check_device_or_409(session, device_id, added=tuple({**row, "id": new_ids.take()} for row in rows))
     plan = {"created": [_label(row) for row in rows], "updated": [], "deleted": []}
+    if notes:
+        extra = {**extra, "notes": [*extra.get("notes", []), *notes]}
     if dry_run:
         return {"dry_run": True, "mode": "merge", **plan, **extra, "plan_digest": object_plan_digest(plan)}
     _check_csv_digest(plan, plan_digest)

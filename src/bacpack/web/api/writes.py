@@ -8,17 +8,14 @@ from sqlalchemy.orm import Session
 
 from ... import device_clock, lifecycle
 from ...engine import EngineError, EngineManager
+from ...feed_value import checked_feed_value
 from ...choices import canonical
 from ...models import (
     INPUT_TYPES,
     OBJECT_TYPES,
     BacnetObject,
     Device,
-    ANALOG_TYPES,
-    BINARY_TYPES,
-    MULTISTATE_TYPES,
 )
-from ...point_config import finite_float
 from ..deps import get_engine, get_session
 from ..schemas import ClockSet, EngineStart, FeedWrite
 from ._lookups import get_device_or_404
@@ -51,46 +48,10 @@ def _validate_queued_value(obj: BacnetObject, value, *, manual: bool):
             status_code=400,
             detail=f"{object_type} isn't commandable; set out_of_service and write it over BACnet",
         )
-    if value is None:
-        return None
-    if object_type in ANALOG_TYPES:
-        try:
-            finite_float(value)
-        # OverflowError: an integer too large for a float.
-        except (TypeError, ValueError, OverflowError):
-            raise HTTPException(
-                status_code=400,
-                detail=f"value {value!r} is not a valid number for {object_type}",
-            )
-        return value
-    if object_type in BINARY_TYPES:
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, float)) and value in (0, 1):
-            return int(value)
-        if isinstance(value, str):
-            text = canonical(value, ("active", "inactive"))
-            if text in ("active", "inactive"):
-                return text
-        raise HTTPException(
-            status_code=400,
-            detail=f"value {value!r} is not active/inactive, 0/1 or true/false for {object_type}",
-        )
-    if object_type in MULTISTATE_TYPES:
-        states = len(obj.state_text or [])
-        if (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            # Not float(value): it overflows on a large int, already whole.
-            and (isinstance(value, int) or value.is_integer())
-            and 1 <= value <= states
-        ):
-            return int(value)
-        raise HTTPException(
-            status_code=400,
-            detail=f"value {value!r} is not a state number 1-{states} for {object_type}",
-        )
-    return value
+    try:
+        return checked_feed_value(object_type, value, len(obj.state_text or []))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 @router.post("/feed/{device_id}/{object_type}/{instance_number}")

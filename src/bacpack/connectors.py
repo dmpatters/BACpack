@@ -16,6 +16,7 @@ from bacpypes3.primitivedata import Boolean
 
 from . import held_tasks, timeutil
 from .connector_config import credentials_follow, missing_credentials, missing_credentials_message, unreadable_credentials
+from .feed_value import checked_feed_value
 from .models import BacnetObject, Connector, ConnectorMapping, Device
 from .point_config import finite_float
 
@@ -505,6 +506,8 @@ class ConnectorPoller:
                         "mapping_id": mapping.id,
                         "object_id": obj.id,
                         "device_id": obj.device_id,
+                        "object_type": obj.object_type,
+                        "state_count": len(obj.state_text or []),
                         "json_path": mapping.json_path,
                         "scale": mapping.scale,
                         "offset": mapping.offset,
@@ -580,6 +583,7 @@ class ConnectorPoller:
                 value = coerce_mapped_value(
                     raw, scale=row["scale"], offset=row["offset"], value_map=row["value_map"]
                 )
+                value = checked_feed_value(row["object_type"], value, row["state_count"])
             except Exception as exc:
                 # Parse-level failure: relinquish only this mapping, no
                 # backoff -- likely a config mistake or a sometimes-absent

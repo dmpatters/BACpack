@@ -68,7 +68,7 @@ from .clock_sync import apply_clock_offset, bacnet_datetime_fields
 from .config_io import apply_device_restore, export_device_backup
 from .db import lock_both_files
 from .models import WILDCARD_DEVICE_INSTANCE, Device
-from .log_names import device_ref, quote
+from .log_names import device_ref, object_ref, quote
 from .objects.alarm_config import state_group_index, time_stamp_matches
 from .objects.notification_class import ListElementError, RecipientListEditable
 from .objects.trend_log import read_trend_window
@@ -697,6 +697,8 @@ class LoggingApplication(Application):
         process: they set process_status="reinitializing", _serve_device's
         stop check exits cleanly, and the parent's health check respawns it.
         """
+        # A large device's startBackup or endRestore takes over 3 s.
+        bacpypes3_compat.allow_slow_answer(self, apdu)
         async with self._password_turn(str(apdu.pduSource)):
             self.traffic_log.add(
                 "reinitialize-device", f"{apdu.pduSource} -> {apdu.reinitializedStateOfDevice}"
@@ -914,6 +916,10 @@ class LoggingApplication(Application):
             note = f"{device_ref(device_id, own_name)} kept its name: another device has the backup's name {quote(kept)}"
             logger.warning("restore: %s", note)
             self.traffic_log.add("restore-name-kept", note)
+        # A restore has no preview to list these in.
+        for misfit in summary.get("notes", []):
+            ref = object_ref(misfit["object_type"], misfit["instance"], misfit["name"])
+            logger.warning("restore: %s: %s: %s", device_ref(device_id, self.device_object.objectName), ref, misfit["note"])  # pyright: ignore[reportOptionalMemberAccess] -- set before any request
 
     @staticmethod
     def _write_restore(session_factory, device_id: int, data: bytes) -> dict:
@@ -1069,6 +1075,7 @@ class LoggingApplication(Application):
         if self._dcc_state == "disable" and not isinstance(
             apdu, (DeviceCommunicationControlRequest, ReinitializeDeviceRequest)
         ):
+            bacpypes3_compat.discard_server_transaction(self, apdu)
             return
         await super().indication(apdu)
 

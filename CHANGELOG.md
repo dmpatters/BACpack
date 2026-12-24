@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.1
+
+- Alarming: a point goes into and out of fault at once, whatever its Time_Delay, and its alarm limits aren't evaluated while it is faulted.  Before, a value change inside the delay could leave a cleared fault raised again or drop a new one.
+- Import and restore: a config import, CSV import or BACnet restore accepts a fault sequence that no longer fits its point.  Those steps run as normal steps, and the preview lists them (a restore logs them).  Before, the whole file was refused.
+- Fault Injection: Stop, the end of a sequence and a restart complete when the point refuses the value its simulator or connector last asked for.
+- Fault Injection: a sequence set to send to a controller whose connector is disabled or has no device instance now waits.  Before, it played on BACpack's copy alone.
+- Fault Injection: the tab keeps refreshing while a controller cleanup is pending.
+- Trend Logs: a value that isn't a number is left out of its own log.  Before, it could stop every log sampled with it, and a change-of-value log stayed stopped.
+- BACnet backup and restore: the end of a large restore, or the start of a large backup, now gets its reply when it takes longer than 3 s.
+- Connectors: deleting a BACnet mapping and adding another at once releases the first point.
+- Connectors: a value a binary or multi-state point can't hold is refused and shown as that mapping's error.  Before, it could be assigned to an input, or fail later.
+- Guide: a new Troubleshooting page for a device that doesn't answer Who-Is.
+
 ## 1.1.0
 
 - Fault Injection: a point's new Fault Injection tab plays a list of steps (normal, high or low alarm, alarm, fault, or an exact value), each for a set time, with Start, Stop, Loop, a start offset and Remove sequence. A playing sequence pauses the point's simulator and feeds. The tab warns when the point doesn't fit the steps and when a higher priority holds a value, and says a stopped device plays once it runs.

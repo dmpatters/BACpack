@@ -1495,3 +1495,39 @@ async def test_preview_of_a_connector_missing_a_credential_does_not_fetch(sessio
     assert result == {"ok": False, "error": "Missing credentials: token"}
     assert requests == []
     await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "object_type, returned",
+    [("binary-input", 5), ("multi-state-input", 0), ("multi-state-output", 5), ("multi-state-value", 2.5),
+     ("binary-output", 2)],
+)
+async def test_a_value_the_point_would_refuse_relinquishes_only_that_mapping(session_factory, object_type, returned):
+    with session_factory() as session:
+        device = Device(id=599001, name="Test Device")
+        device.runtime.process_status = "running"
+        states = ["Off", "Low", "High"] if object_type.startswith("multi") else None
+        refused = BacnetObject(device=device, object_type=object_type, instance_number=1, name="P-1", state_text=states)
+        other = BacnetObject(device=device, object_type="analog-value", instance_number=1, name="AV-1")
+        connector = Connector(name="Test Connector", url="http://example.invalid/status")
+        first = ConnectorMapping(connector=connector, object=refused, json_path="code")
+        second = ConnectorMapping(connector=connector, object=other, json_path="temp")
+        session.add_all([device, refused, other, connector, first, second])
+        session.commit()
+        ids = (connector.id, refused.id, other.id, first.id, second.id)
+    connector_id, refused_id, other_id, first_id, second_id = ids
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"code": returned, "temp": 21.5}))
+    )
+    poller = ConnectorPoller(session_factory, client=client)
+    await poller._poll_one(connector_id)
+    await client.aclose()
+
+    status = poller.status[connector_id]
+    assert status.last_success is True
+    assert "value" in status.read_errors[str(first_id)]
+    assert status.read_errors[str(second_id)] is None
+    assert _feed(session_factory, refused_id) == (None, True)
+    assert _feed(session_factory, other_id) == (21.5, True)

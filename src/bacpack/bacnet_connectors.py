@@ -47,7 +47,7 @@ from .bacnet_connector_proxy import ProxyMixin
 from .bacnet_connector_relinquish import RelinquishMixin, unanswered_retry_delay
 from .bacnet_proxy import set_reliability
 from .connectors import MAX_BACKOFF_SECONDS
-from .models import Connector, ConnectorMapping, ConnectorRuntime
+from .models import BacnetObject, Connector, ConnectorMapping, ConnectorRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +111,9 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         # load: what an owed fault cleanup tells "waiting" from "gone" by.
         self._known_connectors: Dict[int, Optional[int]] = {}
         self._known_mappings: Set[int] = set()
+        # (object type, instance) of every local object with a proxy mapping,
+        # usable now or not, as of the same load.
+        self._proxy_objects: Set[Tuple[str, int]] = set()
         self._stale = True
         # proxy mapping id -> loop time of its latest successful forward; a
         # poll that started before it is stale for that proxy.
@@ -273,6 +276,17 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
                 .join(Connector, ConnectorMapping.connector_id == Connector.id)
                 .filter(Connector.device_id == self.device_id, Connector.type == "bacnet")
             }
+            self._proxy_objects = {
+                (row.object_type, row.instance_number)
+                for row in session.query(BacnetObject.object_type, BacnetObject.instance_number)
+                .join(ConnectorMapping, ConnectorMapping.object_id == BacnetObject.id)
+                .join(Connector, ConnectorMapping.connector_id == Connector.id)
+                .filter(
+                    Connector.device_id == self.device_id,
+                    Connector.type == "bacnet",
+                    ConnectorMapping.direction == "proxy",
+                )
+            }
         return configs
 
     def _note_settings(self, configs: List[ConnectorConfig]) -> None:
@@ -325,8 +339,12 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         for connector_id in [i for i in self._due if i not in live_ids]:
             self._due.pop(connector_id, None)
 
-        live_reads = {m.id for config in configs for m in config.reads if m.direction == "read"}
-        for mapping_id in [i for i in self._fed if i not in live_reads]:
+        # By object too: SQLite hands a deleted mapping's id to the next new
+        # one, which may name another object.
+        live_reads = {
+            m.id: (m.object_type, m.instance) for config in configs for m in config.reads if m.direction == "read"
+        }
+        for mapping_id in [i for i, fed in self._fed.items() if live_reads.get(i) != fed]:
             object_type, instance = self._fed.pop(mapping_id)
             await self._feed_quietly(object_type, instance, None)
 
@@ -385,6 +403,18 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         )
         self._set_due(config, now + backoff)
 
+    def _still_reads(self, connector_id: int, mapping: ReadMapping) -> bool:
+        """Whether the current configs still have this read mapping, for this
+        object. A poll that was in flight may carry one that was deleted,
+        switched to a proxy (feeding it would forward a write to the remote)
+        or whose id SQLite has since given to another object's mapping."""
+        current = self.config_of(connector_id)
+        return current is not None and any(
+            (m.id, m.direction, m.object_type, m.instance)
+            == (mapping.id, "read", mapping.object_type, mapping.instance)
+            for m in current.reads
+        )
+
     async def _poll(self, config: ConnectorConfig, status: dict, now: float) -> None:
         status["last_poll_at"] = timeutil.iso_utc(timespec="seconds")
         try:
@@ -410,9 +440,7 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
             if mapping.direction == "proxy":
                 errors[str(mapping.id)] = self._mirror_one(config, mapping, values, now, status)
                 continue
-            if mapping.id in self._proxies:
-                # Switched to a proxy while this read was in flight: feeding
-                # it now would forward a priority-10 write to the remote.
+            if not self._still_reads(config.id, mapping):
                 errors[str(mapping.id)] = status["read_errors"].get(str(mapping.id))
                 continue
             value = values.get(mapping.point)
@@ -459,11 +487,12 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
                 # Last values stay, flagged stale; nothing is relinquished.
                 # Only while still a live proxy (one removed mid-poll was cleared).
                 obj = self._local(mapping.object_type, mapping.instance)
-                if obj is not None and mapping.id in self._proxies and not fault_cover.pauses_mirror(obj):
+                fed = self._proxies.get(mapping.id)
+                if obj is not None and fed == (mapping.object_type, mapping.instance) and not fault_cover.pauses_mirror(obj):
                     set_reliability(obj, "communication-failure")
                 continue
-            if mapping.id in self._proxies:
-                continue  # switched to a proxy mid-poll: no relinquish to forward
+            if not self._still_reads(config.id, mapping):
+                continue
             self._fed.pop(mapping.id, None)
             await self._feed_quietly(mapping.object_type, mapping.instance, None)
         status.update(
@@ -568,6 +597,11 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
                 ):
                     return ProxyTarget(config, mapping, self._remote_commandable.get(mapping.id))
         return None
+
+    def has_proxy_mapping(self, object_type: str, instance: int) -> bool:
+        """Whether a proxy mapping names this local object, even one that
+        can't be used (connector disabled, no remote device instance)."""
+        return (object_type, instance) in self._proxy_objects
 
     def still_routes(self, connector_id: int, mapping_id: int, device: Optional[int]) -> bool:
         """Whether the connector and mapping rows still exist and the

@@ -52,6 +52,15 @@ def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_text_or_finite(value: Any) -> bool:
+    if not isinstance(value, (int, float)):
+        return isinstance(value, str)
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
 def normalize(seq: dict) -> dict:
     """The sequence with every top-level key present."""
     return {
@@ -106,6 +115,8 @@ def _check_step(number: int, step: object) -> None:
     if state == "value":
         if "value" not in step or step["value"] is None:
             raise ValueError(f"{where}: a value step needs a value")
+        if not _is_text_or_finite(step["value"]):
+            raise ValueError(f"{where}: a value step's value must be a finite number or text")
     elif state == "alarm":
         if "value" in step and (not _is_int(step["value"]) or step["value"] < 1):
             raise ValueError(f"{where}: an alarm step's value is a state number, 1 or more")

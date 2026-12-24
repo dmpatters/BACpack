@@ -358,7 +358,13 @@ async def apply_feed_value(obj, value, forward: bool = True) -> bool:
             # Every presentValue caster raises TypeError on None, which
             # would kill the connector scheduler task.
             value = _class_default_present_value(str(obj.objectIdentifier[0]))
-        obj.presentValue = typed_present_value(obj, value)
+        typed = typed_present_value(obj, value)
+        # Assigning goes round write_property, so its range check is run here
+        # (binary and multi-state classes have one; analog ones don't).
+        check = getattr(obj, "_check_present_value", None)
+        if check is not None:
+            check(typed)
+        obj.presentValue = typed
         return True
 
     if value is None:

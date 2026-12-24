@@ -2224,3 +2224,67 @@ async def test_interval_sampler_start_does_not_fail_for_a_notification_class(ses
     sampler = TrendSampler(session_factory, app, device_id=599001)
     sampler.start()
     sampler.stop()
+
+
+def _two_trended(session_factory, mode):
+    with session_factory() as session:
+        device = Device(id=599001, name="Test Device")
+        rows = [
+            BacnetObject(
+                device=device, object_type="analog-value", instance_number=n, name=f"AV-{n}", units="percent",
+                trended=True, trend_mode=mode, trend_interval_seconds=0.05,
+            )
+            for n in (1, 2)
+        ]
+        session.add_all([device, *rows])
+        session.commit()
+        return [row.id for row in rows]
+
+
+def _live_app():
+    return build_application(
+        Device(id=599001, name="Test Device"),
+        [
+            BacnetObject(object_type="analog-value", instance_number=n, name=f"AV-{n}", units="percent")
+            for n in (1, 2)
+        ],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+async def test_a_non_finite_value_costs_only_its_own_interval_log(session_factory, monkeypatch, bad):
+    bad_id, good_id = _two_trended(session_factory, "interval")
+    monkeypatch.setattr(trending, "SCHEDULER_TICK_SECONDS", 0.01)
+    app = _live_app()
+    app.get_object_name("AV-1").presentValue = bad
+
+    sampler = TrendSampler(session_factory, app, device_id=599001)
+    sampler.start()
+    good = await _wait_for_samples(session_factory, good_id, 2)
+    sampler.stop()
+
+    assert len(good) >= 2
+    with session_factory() as session:
+        assert session.query(TrendSample).filter_by(object_id=bad_id).count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("starts_as_nan", [False, True], ids=["nan-written", "nan-at-resync"])
+async def test_a_cov_log_resumes_by_itself_after_nan(session_factory, starts_as_nan):
+    object_id, _ = _two_trended(session_factory, "cov")
+    app = _live_app()
+    av = app.get_object_name("AV-1")
+    if starts_as_nan:
+        av.presentValue = float("nan")
+    sampler = TrendSampler(session_factory, app, device_id=599001)
+    sampler.start()
+    if not starts_as_nan:
+        av.presentValue = float("nan")
+    av.presentValue = 10.0
+    await _wait_for_samples(session_factory, object_id, 1)
+    av.presentValue = 50.0
+    samples = await _wait_for_samples(session_factory, object_id, 2)
+    sampler.stop()
+
+    assert [s.value for s in sorted(samples, key=lambda s: s.id)] == [10.0, 50.0]

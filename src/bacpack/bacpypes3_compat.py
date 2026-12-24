@@ -21,9 +21,11 @@ import bacpypes3.local.schedule as _schedule_module
 from bacpypes3.apdu import (
     AbortPDU,
     ConfirmedEventNotificationRequest,
+    ConfirmedRequestPDU,
     RejectPDU,
     UnconfirmedEventNotificationRequest,
 )
+from bacpypes3.appservice import ABORTED
 from bacpypes3.basetypes import DateRange, EventState, Reliability, TimeStamp
 from bacpypes3.constructeddata import AnyAtomic
 from bacpypes3.local.cmd import Commandable, PriorityArray
@@ -147,6 +149,18 @@ OVERRIDES = {
 # Upstream code BACpack doesn't replace but whose internals a swap or a
 # helper below relies on.
 DEPENDS_ON = {
+    "bacpypes3.appservice.ApplicationServiceAccessPoint.__init__": (
+        "sets serverTransactions (_server_transaction) and applicationTimeout, 3 s, which allow_slow_answer extends"),
+    "bacpypes3.appservice.ApplicationServiceAccessPoint.confirmation": (
+        "a request with an open transaction's invoke ID and source goes to it, not to the application "
+        "(discard_server_transaction)"),
+    "bacpypes3.appservice.SSM.restart_timer": "replaces the transaction's running timer, in ms (allow_slow_answer)",
+    "bacpypes3.appservice.SSM.set_state": "stops the transaction's timer on a state change (discard_server_transaction)",
+    "bacpypes3.appservice.ServerSSM.set_state": (
+        "ABORTED removes the transaction from serverTransactions and sends nothing (discard_server_transaction)"),
+    "bacpypes3.appservice.ServerSSM.await_response": (
+        "ignores a client's retry while the application is still answering, so allow_slow_answer runs no request twice"
+    ),
     "bacpypes3.app.Application.add_object": "sets obj._app (object_app); interprets a schedule, so a put-back one needs no restart (live_config)",
     "bacpypes3.app.DeviceInfoCache.set_device_info": "records an I-Am by source address and instance; the notification send and do_IAmRequest call it",
     "bacpypes3.basetypes.DateTime.now": "calls time.time() as a module global (the device clock swap)",
@@ -156,12 +170,17 @@ DEPENDS_ON = {
     "bacpypes3.local.cov.COVDetection.send_cov_notifications": "restore_cov_subscriptions sends one per moved subscription",
     "bacpypes3.local.cov.DetectionMonitor.property_change": "call_soon through the running loop (DeferredLoopWork)",
     "bacpypes3.local.event.EventAlgorithm._execute": (
-        "schedule_algorithm_run schedules it and it clears _execute_handle; wrapped by _execute_without_fault_algorithm "
-        "(the _execute swap), which takes over its FAULT to FAULT branch: pCurrentReliability in _what_changed as (old, new), "
-        "_current_state set before state_transition; current_state reads the snapshot it takes"
+        "schedule_algorithm_run schedules it and it clears _execute_handle; replaced by _execute_fault_first "
+        "(the _execute swap), which takes over its Reliability branches: pCurrentReliability read live and popped from "
+        "_what_changed as (old, new), _what_changed and _execute_handle cleared, _current_state set before "
+        "state_transition; current_state reads the snapshot it takes"
     ),
-    "bacpypes3.local.event.EventAlgorithm.state_transition": "looks up TimeStamp as a module global (the TimeStamp swap); _transition_timeout_handle",
-    "bacpypes3.local.event.EventAlgorithm.state_transition_cancel": "clears _transition_timeout_handle (has_pending_transition)",
+    "bacpypes3.local.event.EventAlgorithm.state_transition": (
+        "looks up TimeStamp as a module global (the TimeStamp swap); _transition_timeout_handle; immediate=True cancels "
+        "nothing by itself, so _execute_fault_first cancels the pending one first; leaving FAULT it queues the run "
+        "that evaluates the event algorithm again"),
+    "bacpypes3.local.event.EventAlgorithm.state_transition_cancel": (
+        "clears _transition_timeout_handle (has_pending_transition); _execute_fault_first calls it"),
     "bacpypes3.local.object.Algorithm.__init__": "_execute_enabled/_execute_handle (schedule_algorithm_run, cancel_algorithm_run)",
     "bacpypes3.local.object.Object.__init__": "creates _property_monitors as a defaultdict(list) (property_monitors); ensure_future(_post_init) through the running loop (DeferredLoopWork)",
     "bacpypes3.local.object.Object.__getattribute__": "looks up inspect as a module global (the getattr_static swap)",
@@ -573,31 +592,37 @@ def _log_undelivered(notifying, recipient_text, process_identifier, transition, 
 _UPSTREAM_EXECUTE = _event_module.EventAlgorithm._execute
 
 
-def _execute_without_fault_algorithm(self) -> None:
-    """EventAlgorithm._execute, first handling a Reliability change while
-    already in FAULT on an object with no fault algorithm (none of BACpack's
-    has one): upstream reads `self.fault_algorithm.pCurrentReliability` there
-    and raises AttributeError. A change from one fault value to another is a
-    FAULT to FAULT transition, notified (ASHRAE 135 13.2.5). One from
+def _execute_fault_first(self) -> None:
+    """EventAlgorithm._execute, with Reliability handled first on an object
+    with no fault algorithm (none of BACpack's has one). ASHRAE 135 13.2: while
+    Reliability isn't NO_FAULT_DETECTED the Event_State is FAULT and the event
+    algorithm isn't run, and Time_Delay holds back no transition into or out
+    of FAULT. Upstream delays both and lets execute() cancel the delayed one,
+    and on a change from one fault value to another reads
+    `self.fault_algorithm.pCurrentReliability` and raises AttributeError. That
+    change is a FAULT to FAULT transition, notified. One from
     NO_FAULT_DETECTED is a rebuilt object being handed its carried fault
     beside its carried Event_State, and stays quiet."""
-    change = self._what_changed.get("pCurrentReliability")
     current = self.pCurrentReliability
-    if (
-        change is None
-        or self.fault_algorithm is not None
-        or not self.pEventDetectionEnable
-        or self.pCurrentState != EventState.fault
-        or current in (None, Reliability.noFaultDetected)
-    ):
+    if self.fault_algorithm is not None or current is None or not self.pEventDetectionEnable:
+        _UPSTREAM_EXECUTE(self)
+        return
+    state = self.pCurrentState
+    change = self._what_changed.pop("pCurrentReliability", None)
+    faulted = current != Reliability.noFaultDetected
+    if not faulted and state != EventState.fault:
         _UPSTREAM_EXECUTE(self)
         return
     self._execute_handle = None
-    del self._what_changed["pCurrentReliability"]
-    old = change[0]
-    if old not in (None, Reliability.noFaultDetected) and old != current:
-        self._current_state = EventState.fault
-        self.state_transition(EventState.fault)
+    self._what_changed = {}
+    if faulted and state == EventState.fault:
+        old = None if change is None else change[0]
+        if old in (None, Reliability.noFaultDetected) or old == current:
+            return
+    if has_pending_transition(self):
+        self.state_transition_cancel()
+    self._current_state = state
+    self.state_transition(EventState.fault if faulted else EventState.normal, True)
 
 
 def _install_import_time_swaps() -> None:
@@ -606,7 +631,7 @@ def _install_import_time_swaps() -> None:
     _schedule_module.Null = _ScheduleNull
     _event_module.TimeStamp = _DateTimeStamp
     _event_module.EventAlgorithm.send_notifications = _send_notifications_by_weekday  # pyright: ignore[reportAttributeAccessIssue]
-    _event_module.EventAlgorithm._execute = _execute_without_fault_algorithm  # pyright: ignore[reportAttributeAccessIssue]
+    _event_module.EventAlgorithm._execute = _execute_fault_first  # pyright: ignore[reportAttributeAccessIssue]
     _local_object_module.Object.propertyList = property(_property_list_without_required, _UPSTREAM_PROPERTY_LIST.fset)
 
 
@@ -787,6 +812,37 @@ def property_name(obj_or_class, identifier: int) -> str:
     """A PropertyIdentifier number as the attribute name ("presentValue"),
     using the object's own (vendor-aware) identifier class."""
     return obj_or_class._property_identifier_class(identifier).attr
+
+
+SLOW_ANSWER_MS = 60_000
+
+
+def _server_transaction(app, apdu):
+    """The open transaction of a confirmed request; None for an unconfirmed one."""
+    if not isinstance(apdu, ConfirmedRequestPDU):
+        return None
+    for transaction in app.asap.serverTransactions:
+        if transaction.invokeID == apdu.apduInvokeID and transaction.pdu_address == apdu.pduSource:
+            return transaction
+    return None
+
+
+def allow_slow_answer(app, apdu) -> None:
+    """Hold this request open past upstream's 3 s, after which its answer
+    would be dropped. Not for every request: one that is never answered (it
+    can't be decoded, say) blocks its invoke ID for as long as it is open."""
+    transaction = _server_transaction(app, apdu)
+    if transaction is not None:
+        transaction.restart_timer(SLOW_ANSWER_MS)
+
+
+def discard_server_transaction(app, apdu) -> None:
+    """Forget a confirmed request the application won't answer. Its open
+    transaction would take a later request with the same source and invoke ID
+    for a retry of this one until it timed out. Nothing is sent."""
+    transaction = _server_transaction(app, apdu)
+    if transaction is not None:
+        transaction.set_state(ABORTED)
 
 
 def event_algorithm(obj):

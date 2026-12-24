@@ -613,6 +613,8 @@ export interface ObjectSyncSummary {
   created: string[];
   updated: string[];
   deleted: string[];
+  // Fault sequence steps that don't fit their point; absent when all do.
+  notes?: PlanNote[];
 }
 
 // A CSV import's dry run (POST .../objects/import?dry_run=true).

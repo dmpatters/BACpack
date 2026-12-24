@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from bacpack import fault_sequence_state
 from bacpack.config_io import export_device_backup
 from bacpack.models import BacnetObject, Device, ObjectRuntime
@@ -180,11 +182,18 @@ def test_a_listed_object_without_a_sequence_is_ignored(web_client):
     assert _flags(web_client) == {1: True, 2: False}
 
 
-def test_import_refuses_a_new_sequence_that_does_not_fit(web_client):
-    r = _import(web_client, _document([_av(1, HIGH_ALARM)]))
-    assert r.status_code == 409, r.text
-    assert "analog-value:1: fault_sequence:" in r.json()["detail"]
-    assert _import(web_client, _document([_av(1, HIGH_ALARM)]), dry_run=True).status_code == 409
+def test_import_takes_a_sequence_that_does_not_fit_and_lists_it(web_client):
+    document = _document([_av(1, HIGH_ALARM)])
+    preview = _import(web_client, document, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    notes = preview.json()["objects"]["599001"]["notes"]
+    assert [(n["object_type"], n["instance"], n["name"]) for n in notes] == [("analog-value", 1, "AV-1")]
+    assert "runs as a normal step" in notes[0]["note"]
+
+    r = _import(web_client, document, plan_digest=preview.json()["plan_digest"])
+    assert r.status_code == 200, r.text
+    with _factory(web_client)() as session:
+        assert session.query(BacnetObject).one().fault_sequence is not None
 
 
 def test_import_stores_the_normalized_sequence(web_client):
@@ -222,13 +231,10 @@ def test_import_accepts_an_unchanged_sequence_that_no_longer_fits(web_client):
     assert saved == HIGH_ALARM
 
 
-def test_import_refuses_a_changed_sequence_that_no_longer_fits(web_client):
-    _alarming_point_with_a_stale_sequence(web_client)
-    document = _export(web_client)
-    for obj in document["devices"][0]["objects"]:
-        if obj["fault_sequence"] is not None:
-            obj["fault_sequence"]["steps"][0]["seconds"] = 31
-    assert _import(web_client, document).status_code == 409
+def test_import_still_refuses_a_malformed_sequence(web_client):
+    r = _import(web_client, _document([_av(1, {"steps": [{"state": "bogus", "seconds": 5}]})]))
+    assert r.status_code in (400, 409), r.text
+    assert "fault_sequence" in r.json()["detail"]
 
 
 def test_a_sync_that_changes_an_objects_type_arrives_with_the_files_sequence_stopped(web_client):
@@ -277,13 +283,13 @@ def test_csv_round_trips_the_steps_as_a_json_cell(web_client):
     assert _flags(web_client, 599002) == {1: False, 2: False}
 
 
-def test_a_csv_row_with_a_sequence_that_does_not_fit_is_refused(web_client):
+def test_a_csv_row_with_a_sequence_that_does_not_fit_is_taken(web_client):
     _create_device(web_client)
     created = _create_object(web_client, fault_sequence=NORMAL)
     text = _csv(web_client).replace("normal", "high-alarm")
-    assert _import_csv(web_client, text, mode="sync").status_code == 409
+    assert _import_csv(web_client, text, mode="sync").status_code == 200
     assert web_client.delete(f"/api/devices/599001/objects/{created['id']}").status_code == 204
-    assert _import_csv(web_client, text, mode="merge").status_code == 409
+    assert _import_csv(web_client, text, mode="merge").status_code == 200
 
 
 def test_an_ede_import_carries_no_sequence(web_client):
@@ -367,29 +373,7 @@ def test_a_start_landing_between_the_preview_and_the_apply_ends_stopped(web_clie
     assert _flags(web_client) == {1: False, 2: False}
 
 
-def test_a_refusal_in_a_later_device_leaves_the_earlier_one_untouched(session_factory):
-    from bacpack.config_io import ConfigImportError, parse_config_document, sync_config
 
-    with session_factory() as session:
-        session.add(Device(id=599001, name="Before"))
-        session.commit()
-    document = {
-        "version": 1,
-        "devices": [
-            {"id": 599001, "name": "After", "objects": [_av(1)]},
-            {"id": 599002, "name": "Second", "objects": [_av(1, HIGH_ALARM)]},
-        ],
-    }
-    parsed = parse_config_document(document)
-    with session_factory() as session:
-        try:
-            sync_config(session, parsed.devices, dry_run=False)
-        except ConfigImportError:
-            pass
-        else:
-            raise AssertionError("the misfit was not refused")
-        assert not session.new and not session.dirty
-        assert session.get(Device, 599001).name == "Before"
 
 
 def test_a_batch_with_a_repeated_id_may_set_a_name(web_client):
@@ -425,3 +409,49 @@ def test_an_ede_sync_keeps_a_saved_sequence_unchecked_and_stops_it(web_client):
         assert obj.fault_sequence == HIGH_ALARM
         assert not obj.runtime.fault_sequence_run
         assert obj.runtime.fault_sequence_status["stopped_reason"] == "stopped"
+
+
+def test_csv_merge_and_sync_list_a_sequence_that_does_not_fit(web_client):
+    _create_device(web_client)
+    header = "object_type,instance_number,name,fault_sequence\n"
+    cell = json.dumps(HIGH_ALARM).replace('"', '""')
+    for mode, number in (("merge", 1), ("sync", 2)):
+        text = header + f'analog-value,{number},AV-{number},"{cell}"\n'
+
+        def post(dry_run, **params):
+            return web_client.post(
+                "/api/devices/599001/objects/import",
+                params={"mode": mode, "dry_run": str(dry_run).lower(), **params},
+                files={"file": ("objects.csv", text, "text/csv")},
+            )
+
+        preview = post(True)
+        assert preview.status_code == 200, preview.text
+        assert [n["instance"] for n in preview.json()["notes"]] == [number]
+        applied = post(False, plan_digest=preview.json()["plan_digest"])
+        assert applied.status_code == 200, applied.text
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), 10**400, [1], {"a": 1}], ids=str)
+def test_a_value_that_is_no_number_or_text_is_refused_wherever_it_arrives(web_client, value):
+    sequence = {"steps": [{"state": "value", "value": value, "seconds": 5}]}
+    document = _document([_av(1, sequence)])
+    for dry_run in (True, False):
+        r = _import(web_client, document, dry_run=dry_run)
+        assert r.status_code in (400, 409), r.text
+        assert "fault_sequence" in r.json()["detail"]
+
+    _create_device(web_client)
+    cell = json.dumps(sequence).replace('"', '""')
+    text = f'object_type,instance_number,name,units,fault_sequence\nanalog-value,1,AV-1,percent,"{cell}"\n'
+    for mode in ("merge", "sync"):
+        r = _import_csv(web_client, text, mode=mode)
+        assert r.status_code in (400, 409), r.text
+
+    body = {"object_type": "analog-value", "instance_number": 1, "name": "AV-1", "units": "percent",
+            "fault_sequence": sequence}
+    # Sent as text: the client's own encoder refuses a non-finite number.
+    r = web_client.post(
+        "/api/devices/599001/objects", content=json.dumps(body), headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code in (400, 422), r.text

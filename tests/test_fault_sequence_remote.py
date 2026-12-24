@@ -1476,3 +1476,153 @@ async def test_a_cleanup_save_that_fails_after_its_caller_was_cancelled_is_logge
 
     assert unretrieved == []
     assert any("could not save the fault sequence cleanups" in record.getMessage() for record in caplog.records)
+
+
+def _set_usable(stage, *, enabled=True, instance=2):
+    with stage.session_factory() as session:
+        connector = session.get(Connector, stage.ids["connector"])
+        connector.enabled = enabled
+        connector.remote_device_instance = instance
+        session.commit()
+    stage.connector.mark_changed()
+
+
+@pytest.mark.parametrize("unusable", [dict(enabled=False), dict(instance=None)], ids=["disabled", "no-instance"])
+async def test_a_controller_sequence_with_an_unusable_proxy_waits_and_writes_nothing(session_factory, unusable):
+    stage = await _stage(session_factory, [_FAULT, _VALUE], synced=False)
+    _set_usable(stage, **unusable)
+    await stage.poll()
+    await stage.tick(1000.0)
+    await stage.tick(1100.0)
+
+    assert stage.status()["waiting"] == "controller" and stage.runtime().fault_sequence_run is True
+    assert fault_cover.get(stage.object_id).mode == "controller"
+    assert stage.client.write_attempts == 0
+    assert _slot(stage.live, 10) is None and stage.live.reliability != Reliability("no-sensor")
+
+    _set_usable(stage)
+    await stage.poll()
+    await stage.tick(1101.0)
+    assert stage.client.writes == [(REMOTE_RELIABILITY, "no-sensor", None)]  # from step 1
+    assert stage.status()["waiting"] is None
+
+
+async def test_disabling_the_connector_under_a_controller_sequence_stops_it(session_factory):
+    stage = await _stage(session_factory, [_VALUE])
+    await stage.tick(1000.0)
+    _set_usable(stage, enabled=False)
+    await stage.poll()
+    await stage.tick(1001.0)
+
+    runtime = stage.runtime()
+    assert runtime.fault_sequence_run is False
+    assert runtime.fault_sequence_status["stopped_reason"] == "proxy-removed"
+
+
+async def test_a_local_fallback_waits_once_an_unusable_proxy_appears(session_factory):
+    stage = await _stage(session_factory, [_VALUE], with_proxy=False)
+    await stage.tick(1000.0)
+    assert _slot(stage.live, 10) == 5.0
+    with session_factory() as session:
+        connector = session.get(Connector, stage.ids["connector"])
+        connector.enabled = False
+        session.add(ConnectorMapping(
+            connector=connector, object=session.get(BacnetObject, stage.object_id),
+            remote_object_type="analog-value", remote_object_instance=5,
+            remote_property="present-value", direction="proxy",
+        ))
+        session.commit()
+    stage.connector.mark_changed()
+    stage.faults.mark_changed()
+    await stage.poll()
+    await stage.tick(1001.0)
+
+    assert fault_cover.get(stage.object_id).mode == "controller"
+    assert stage.status()["waiting"] == "controller" and _slot(stage.live, 10) is None
+    assert stage.client.write_attempts == 0
+
+
+_NORMAL = {"state": "normal", "seconds": 10}
+
+
+async def test_a_run_that_waited_takes_its_start_value_when_the_wait_ends(session_factory):
+    stage = await _stage(session_factory, [_NORMAL], synced=False)
+    _set_usable(stage, enabled=False)
+    await stage.poll()
+    await stage.tick(1000.0)
+    assert stage.status()["waiting"] == "controller"
+
+    _remote_av(stage.client, 50.0)
+    _set_usable(stage)
+    await stage.poll()
+    await stage.tick(1001.0)
+
+    assert [(point, value) for point, value, _priority in stage.client.writes] == [(REMOTE_AV, 50.0)]
+
+
+async def test_a_restart_that_never_waited_keeps_the_start_value(session_factory):
+    stage = await _stage(session_factory, [_VALUE, _NORMAL])
+    await stage.tick(1000.0)
+    _remote_av(stage.client, 5.0)  # the controller now holds what the step wrote
+    await stage.poll()
+    stage.start()
+    await stage.tick(1001.0)
+    await stage.tick(1012.0)
+
+    assert [value for point, value, _priority in stage.client.writes if point == REMOTE_AV] == [5.0, 5.0, 68.0]
+
+
+async def _waited_run_in_its_start_offset(session_factory):
+    """Waited for its controller, which is now known; no step entered yet."""
+    stage = await _stage(session_factory, [_NORMAL], synced=False)
+    with session_factory() as session:
+        obj = session.get(BacnetObject, stage.object_id)
+        obj.fault_sequence = {**obj.fault_sequence, "start_offset_s": 60}
+        session.commit()
+    stage.faults.mark_changed()
+    _set_usable(stage, enabled=False)
+    await stage.poll()
+    await stage.tick(1000.0)
+    _set_usable(stage)
+    await stage.poll()
+    await stage.tick(1001.0)
+    assert stage.status()["waiting"] is None and stage.client.write_attempts == 0
+    return stage
+
+
+async def test_a_mapping_moved_after_the_wait_rebuilds_before_the_first_write(session_factory):
+    stage = await _waited_run_in_its_start_offset(session_factory)
+    other = Point("analog-value", 6)
+    stage.client.values[other] = Real(12.0)
+    stage.client.values[Point("analog-value", 6, "priority-array")] = NO_ARRAY
+    with session_factory() as session:
+        session.get(ConnectorMapping, stage.ids["mapping"]).remote_object_instance = 6
+        session.commit()
+    stage.connector.mark_changed()
+    stage.faults.mark_changed()
+    for t in (1002.0, 1003.0, 1070.0, 1071.0):
+        await stage.poll()
+        await stage.tick(t)
+
+    assert [(point, value) for point, value, _priority in stage.client.writes] == [(other, 12.0)]
+
+
+async def test_stopping_a_run_that_waited_and_wrote_nothing_writes_nothing(session_factory):
+    stage = await _waited_run_in_its_start_offset(session_factory)
+    stage.stop()
+    await stage.tick(1002.0)
+
+    assert stage.client.write_attempts == 0
+    assert stage.runtime().fault_sequence_run is False
+
+
+async def test_disabling_the_connector_after_the_wait_stops_the_run(session_factory):
+    stage = await _waited_run_in_its_start_offset(session_factory)
+    _set_usable(stage, enabled=False)
+    await stage.poll()
+    await stage.tick(1002.0)
+
+    runtime = stage.runtime()
+    assert runtime.fault_sequence_run is False
+    assert runtime.fault_sequence_status["stopped_reason"] == "proxy-removed"
+    assert stage.client.write_attempts == 0

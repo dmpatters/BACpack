@@ -1531,3 +1531,51 @@ async def test_a_value_the_point_would_refuse_relinquishes_only_that_mapping(ses
     assert status.read_errors[str(second_id)] is None
     assert _feed(session_factory, refused_id) == (None, True)
     assert _feed(session_factory, other_id) == (21.5, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "interval, waits", [(3600, [3600, 3600, 3600]), (10, [20, 40, 80, 160, 300, 300])]
+)
+async def test_a_failing_poll_never_comes_back_sooner_than_its_interval(session_factory, interval, waits):
+    connector_id, _, _ = _make_connector(session_factory, poll_interval_seconds=interval)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429)))
+    poller = ConnectorPoller(session_factory, client=client)
+    loop = asyncio.get_running_loop()
+
+    for wait in waits:
+        before = loop.time()
+        await poller._poll_one(connector_id)
+        assert wait - 1 <= poller._due[connector_id] - before <= wait + 5
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs, named",
+    [
+        ({"auth_type": "bearer", "auth_token": "s3cret-TOKEN "}, "header Authorization"),
+        ({"headers": {"X-Api-Key": "s3cret-TOKEN\n"}}, "header X-Api-Key"),
+        ({"headers": {"X-Api-Key": "s3cret-TOKÉN"}}, "header X-Api-Key"),
+    ],
+)
+async def test_an_unsendable_header_is_named_without_its_value(session_factory, kwargs, named):
+    async def handle(reader, writer):
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/"
+    connector_id, _, _ = _make_connector(session_factory, url=url, **kwargs)
+    client = httpx.AsyncClient()
+    poller = ConnectorPoller(session_factory, client=client)
+    try:
+        result = await poller.preview(connector_id)
+        await poller._poll_one(connector_id)
+    finally:
+        await client.aclose()
+        server.close()
+
+    status = poller.status[connector_id]
+    for text in (result["error"], status.last_error, *status.read_errors.values()):
+        assert text.startswith(named)
+        assert "s3cret" not in text

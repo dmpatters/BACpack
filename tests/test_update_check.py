@@ -242,3 +242,14 @@ async def test_a_pre_release_is_not_an_update(session_factory):
     checker = _checker(session_factory, _answer(_release("v1.2.0rc1")))
     await checker.check_once()
     assert checker.latest_version is None
+
+
+async def test_start_shows_a_stored_off_switch_at_once(session_factory):
+    _set_switch(session_factory, False)
+    checker = _checker(session_factory, _answer(_release("v1.2.0")))
+    checker.start()
+    try:
+        assert checker.enabled is False
+        assert checker.requests == []
+    finally:
+        await checker.stop()

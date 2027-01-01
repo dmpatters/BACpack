@@ -193,8 +193,14 @@ export default function BacnetConnectorDetail({ connector }: { connector: Connec
   const endEdit = () => {
     setPanel(null);
     setKept(null);
+    updateRead.reset();
+    updateWrite.reset();
   };
   const openEdit = (which: "read" | "write", id: number) => {
+    if (kept?.which !== which || kept.id !== id) {
+      updateRead.reset();
+      updateWrite.reset();
+    }
     setKept({ which, id });
     setPanel({ kind: "edit" });
   };

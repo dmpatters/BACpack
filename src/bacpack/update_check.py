@@ -68,6 +68,9 @@ class UpdateChecker:
     def start(self) -> None:
         if not self.running:
             self._loop = asyncio.get_running_loop()
+            # Read before serving, so the first page shows the stored switch;
+            # only the check itself waits.
+            self.enabled = self._read_switch()
             self._task = held_tasks.start(self._check_daily())
 
     async def stop(self) -> None:

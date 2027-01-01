@@ -22,7 +22,7 @@ export default function ConnectorPage() {
     enabled: id !== null,
   });
   const problem =
-    id === null || (error && !connector && isNotFound(error))
+    id === null || isNotFound(error)
       ? `Connector ${connectorId} not found`
       : error && !connector
         ? `Couldn't load connector ${connectorId}`

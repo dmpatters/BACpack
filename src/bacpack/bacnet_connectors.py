@@ -46,7 +46,7 @@ from .bacnet_connector_types import (
 from .bacnet_connector_proxy import ProxyMixin
 from .bacnet_connector_relinquish import RelinquishMixin, unanswered_retry_delay
 from .bacnet_proxy import set_reliability
-from .connectors import MAX_BACKOFF_SECONDS
+from .connectors import failed_poll_delay
 from .models import BacnetObject, Connector, ConnectorMapping, ConnectorRuntime
 
 logger = logging.getLogger(__name__)
@@ -398,9 +398,7 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
         status.update(last_success=False, last_error=error_text(exc))
         if not self._edited_since(config):
             status["consecutive_failures"] += 1
-        backoff = min(
-            config.poll_interval * (2 ** min(status["consecutive_failures"], 20)), MAX_BACKOFF_SECONDS
-        )
+        backoff = failed_poll_delay(config.poll_interval, status["consecutive_failures"])
         self._set_due(config, now + backoff)
 
     def _still_reads(self, connector_id: int, mapping: ReadMapping) -> bool:
@@ -505,10 +503,7 @@ class BacnetConnectorRunner(ProxyMixin, RelinquishMixin):
             status["bound_address"] = None
             if not self._edited_since(config):
                 status["consecutive_failures"] += 1
-            # Cap the exponent too -- see ConnectorPoller._poll_one.
-            backoff = min(
-                config.poll_interval * (2 ** min(status["consecutive_failures"], 20)), MAX_BACKOFF_SECONDS
-            )
+            backoff = failed_poll_delay(config.poll_interval, status["consecutive_failures"])
             self._set_due(config, now + backoff)
         else:
             self._set_due(config, now + config.poll_interval)

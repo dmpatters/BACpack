@@ -242,6 +242,18 @@ def test_fetch_samples_returns_explicit_utc_offset(session_factory):
     assert samples[0]["timestamp"] == "2026-08-28T19:19:28+00:00"
 
 
+def test_fetch_samples_gives_null_for_an_infinite_value(session_factory):
+    object_id = _make_device_and_object(session_factory)
+    with session_factory() as session:
+        for sequence, value in enumerate((float("inf"), float("-inf"), 1.0), start=1):
+            session.add(TrendSample(
+                object_id=object_id, sequence=sequence, value=value, timestamp=dt.datetime(2026, 10, 1, 12, 0)
+            ))
+        session.commit()
+
+    assert [s["value"] for s in fetch_samples(session_factory, object_id)] == [None, None, 1.0]
+
+
 def test_export_trend_csv_returns_explicit_utc_offset(session_factory):
     object_id = _make_device_and_object(session_factory)
     naive = dt.datetime(2026, 8, 28, 19, 19, 28)

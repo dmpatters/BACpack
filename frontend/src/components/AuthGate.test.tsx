@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AuthGate, { useSignOut } from "./AuthGate";
 import { useEscapeLayer } from "./layers";
-import { api, setAuthHandlers } from "../api/http";
+import { ApiError, api, setAuthHandlers } from "../api/http";
 import { authApi } from "../api/endpoints";
 
 vi.mock("../api/endpoints", () => ({
@@ -92,6 +92,33 @@ describe("AuthGate", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByLabelText("description")).toHaveValue("half-written change");
+  });
+
+  it("closes the session-ended dialog once the login turns out to be off", async () => {
+    vi.mocked(authApi.state).mockResolvedValue({ mode: "login", signed_in: true, username: "admin" });
+    renderGate();
+    const user = userEvent.setup();
+    await screen.findByText("the app");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "login required" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        })
+      )
+    );
+    await api.get("/api/devices").catch(() => undefined);
+    await screen.findByRole("dialog", { name: "Your session has ended" });
+
+    vi.mocked(authApi.state).mockResolvedValue({ mode: "none", signed_in: false, username: null });
+    vi.mocked(authApi.login).mockRejectedValue(new ApiError("login is not turned on", 409));
+    await user.type(screen.getByLabelText("Username"), "admin");
+    await user.type(screen.getByLabelText("Password"), "a long enough password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText("the app")).toBeInTheDocument();
   });
 
   it("does not close the dialog on Escape, and keeps Escape from a panel under it", async () => {

@@ -58,7 +58,7 @@ class DeviceWatch:
         self.tick_seconds = tick_seconds
         self.pid = os.getpid() if pid is None else pid
         # None until the first read, so the first tick applies anything
-        # queued before the device started and loads both runners.
+        # already queued and loads both runners.
         self._seen: Optional[int] = None
         # The config_seq the reloader and runners were last told about, and
         # the apply_due in flight: it runs beside the stop check so a slow one
@@ -148,7 +148,7 @@ class DeviceWatch:
 
     async def _cancel_apply(self) -> None:
         """Stopping: a write still being applied is abandoned. Its slot stays
-        queued (compare-and-clear never ran), harmless for a stopping device.
+        queued (compare-and-clear never ran) until the next start drops it.
         One that already finished is collected, so its failure is logged."""
         task = self._apply
         if task is None:

@@ -67,7 +67,7 @@ Each running device is its own process with its own bacpypes3 `Application`, bou
 
 Each device has one `device_runtime` row in `bacpack.db` (status, process id, start time, the counters in section 4). A child reads its own row once a second (`device_watch.py`). The parent reports status from the same rows, not from its in-memory process table.
 
-Work for a child is queued in rows: a manual or feed write on the object's `object_runtime` row, a client tool request in `client_requests`. A child never runs schema migrations: the web process runs `init_db` (section 3) first.
+Work for a child is queued in rows: a manual or feed write on the object's `object_runtime` row, a client tool request in `client_requests`. A write still queued when a device stops is dropped at its next start. A child never runs schema migrations: the web process runs `init_db` (section 3) first.
 
 ### Health check and reattach
 

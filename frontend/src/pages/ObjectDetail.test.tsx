@@ -250,6 +250,7 @@ function renderAt(path: string) {
       </MemoryRouter>
     </QueryClientProvider>
   );
+  return client;
 }
 
 // A stale bookmark must not render a blank page.
@@ -270,6 +271,16 @@ describe("ObjectDetail with a bad link", () => {
     renderAt("/devices/1/objects/5");
     expect(await screen.findByRole("heading", { name: "Device 1 not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to devices" })).toHaveAttribute("href", "/");
+  });
+
+  it("says the device wasn't found when a refetch answers 404", async () => {
+    const gone = new ApiError("Device 599002 not found", 404);
+    vi.mocked(devicesApi.get).mockResolvedValueOnce({ id: 599002, name: "Dev" } as never).mockRejectedValue(gone);
+    vi.mocked(objectsApi.list).mockResolvedValueOnce([obj("analog-value")]).mockRejectedValue(gone);
+    const client = renderAt("/devices/599002/objects/5");
+    await findTabLinks();
+    await act(() => client.refetchQueries());
+    expect(await screen.findByRole("heading", { name: "Device 599002 not found" })).toBeInTheDocument();
   });
 
   it("says why when the device can't be loaded for another reason", async () => {

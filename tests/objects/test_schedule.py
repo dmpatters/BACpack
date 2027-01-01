@@ -2455,3 +2455,111 @@ async def test_a_weekly_schedule_time_to_the_minute_is_still_accepted():
     day = DailySchedule(daySchedule=[TimeValue(time=Time("07:30:00.00"), value=Real(70.0))])
     await obj.write_property("weeklySchedule", day, index=1)
     assert tuple(obj.weeklySchedule[0].daySchedule[0].time) == (7, 30, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("computed, expected", [(0.0, 1.0), (-3600.0, 1.0), (20000.0, 60.0)])
+async def test_the_schedule_timer_is_kept_between_1_and_60_seconds(monkeypatch, computed, expected):
+    import itertools
+
+    import bacpypes3.local.schedule as upstream
+
+    row = BacnetObject(
+        object_type="schedule", instance_number=1, name="S-1", schedule_value_type="analog",
+        schedule_default="10.0", weekly_schedule=_weekly_schedule(), schedule_priority=8,
+    )
+    app = build_application(Device(id=599001, name="D"), [row])
+    await asyncio.sleep(0)
+    schedule = app.get_object_name("S-1")
+    # interpret_schedule subtracts "now" from the next transition.
+    times = itertools.cycle([computed, 0.0])
+    monkeypatch.setattr(upstream, "datetime_to_time", lambda date, time: next(times))
+
+    schedule.interpret_schedule()
+
+    delay = schedule._interpret_schedule_handle.when() - asyncio.get_running_loop().time()
+    assert expected - 0.5 < delay <= expected
+
+
+@pytest.fixture
+def fall_back(monkeypatch):
+    """The instant the host zone's clocks go back an hour in 2027. Linux runs in
+    a zone that does so; Windows can't change zone, so a zone without it skips."""
+    import time
+
+    if hasattr(time, "tzset"):
+        monkeypatch.setenv("TZ", "America/Los_Angeles")
+        time.tzset()
+    start = int(dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc).timestamp())
+    found = None
+    for moment in range(start, start + 366 * 86400, 1800):
+        if time.localtime(moment)[:5] == time.localtime(moment - 3600)[:5]:
+            found = moment
+            break
+    if found is None:
+        pytest.skip("the host zone has no fall-back hour")
+    yield found
+    monkeypatch.undo()
+    if hasattr(time, "tzset"):
+        time.tzset()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before, after", [("10.0", "60.0"), ("60.0", "10.0")])
+async def test_a_schedule_holds_its_value_through_the_repeated_hour(fall_back, before, after):
+    """An entry half an hour into the hour the clocks repeat applies once: the
+    target isn't turned back when the clock does."""
+    import time
+
+    from bacpack import device_clock
+
+    def wall(moment):
+        return time.strftime("%H:%M", time.localtime(moment))
+
+    entries = sorted(
+        [
+            {"time": wall(fall_back - 5400), "value": before},
+            {"time": wall(fall_back - 1800), "value": after},
+            {"time": wall(fall_back + 5400), "value": "33.0"},
+        ],
+        key=lambda entry: entry["time"],
+    )
+    row = BacnetObject(
+        object_type="schedule", instance_number=1, name="S-1", schedule_value_type="analog",
+        schedule_default="0.0", weekly_schedule=[entries for _ in range(7)], schedule_priority=8,
+        schedule_write_targets=[{"object_type": "analog-value", "instance_number": 5}],
+    )
+    target = BacnetObject(object_type="analog-value", instance_number=5, name="Target-AV")
+    device_clock.install()
+    device_clock.set_offset(fall_back - 2700 - time.time())
+    app = build_application(Device(id=599001, name="D"), [target, row])
+    await asyncio.sleep(0.05)
+    schedule, live_target = app.get_object_name("S-1"), app.get_object_name("Target-AV")
+
+    seen = []
+    for minutes in (-45, -20, -1, 0, 10, 35, 59, 61, 95):
+        device_clock.set_offset(fall_back + minutes * 60 + 1 - time.time())
+        schedule.interpret_schedule()
+        await asyncio.sleep(0.01)
+        seen.append(live_target.presentValue)
+
+    assert seen == [float(before)] + [float(after)] * 7 + [33.0]
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_started_in_the_repeated_hour_takes_the_value_already_reached(fall_back):
+    import time
+
+    from bacpack import device_clock
+
+    entry = {"time": time.strftime("%H:%M", time.localtime(fall_back - 1800)), "value": "60.0"}
+    row = BacnetObject(
+        object_type="schedule", instance_number=1, name="S-1", schedule_value_type="analog",
+        schedule_default="10.0", weekly_schedule=[[entry] for _ in range(7)], schedule_priority=8,
+    )
+    device_clock.install()
+    device_clock.set_offset(fall_back + 300 - time.time())
+    app = build_application(Device(id=599001, name="D"), [row])
+    await asyncio.sleep(0.05)
+
+    assert app.get_object_name("S-1").presentValue.get_value() == 60.0

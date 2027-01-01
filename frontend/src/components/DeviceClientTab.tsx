@@ -42,6 +42,9 @@ export default function DeviceClientTab({ deviceId, isLive }: { deviceId: number
   const [remote, setRemote] = useState<DiscoveredDevice | null>(null);
   const [objects, setObjects] = useState<RemoteObject[] | null>(null);
   const [picked, setPicked] = useState<RemoteObject | null>(null);
+  // What is picked now, for an answer that arrives after another pick.
+  const pickedNow = useRef(picked);
+  pickedNow.current = picked;
   const [property, setProperty] = useState("present-value");
   const [arrayIndex, setArrayIndex] = useState("");
   const [value, setValue] = useState("");
@@ -154,10 +157,16 @@ export default function DeviceClientTab({ deviceId, isLive }: { deviceId: number
 
   const read = () => {
     setReadValue(null);
-    return run(async () => {
-      const result = await clientToolApi.read(deviceId, point());
-      setReadValue(JSON.stringify(result.value));
-    }, setReadError);
+    const sent = picked;
+    return run(
+      async () => {
+        const result = await clientToolApi.read(deviceId, point());
+        if (pickedNow.current === sent) setReadValue(JSON.stringify(result.value));
+      },
+      (message) => {
+        if (pickedNow.current === sent) setReadError(message);
+      }
+    );
   };
 
   const write = (relinquish: boolean) => {
@@ -167,6 +176,7 @@ export default function DeviceClientTab({ deviceId, isLive }: { deviceId: number
       setWriteNotice({ type: "error", message: "Use Relinquish to send a NULL." });
       return;
     }
+    const target = picked;
     return run(
       async () => {
         await clientToolApi.write(deviceId, {
@@ -174,9 +184,13 @@ export default function DeviceClientTab({ deviceId, isLive }: { deviceId: number
           value: sent,
           priority: priority === "" ? null : Number(priority),
         });
-        setWriteNotice({ type: "ok", message: relinquish ? `relinquished priority ${priority}` : "written" });
+        if (pickedNow.current === target) {
+          setWriteNotice({ type: "ok", message: relinquish ? `relinquished priority ${priority}` : "written" });
+        }
       },
-      (message) => setWriteNotice(message === null ? null : { type: "error", message })
+      (message) => {
+        if (pickedNow.current === target) setWriteNotice(message === null ? null : { type: "error", message });
+      }
     );
   };
 

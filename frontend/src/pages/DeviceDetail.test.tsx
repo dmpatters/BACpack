@@ -86,6 +86,16 @@ describe("DeviceDetail", () => {
     expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
   });
 
+  it("says the device wasn't found when a refetch answers 404", async () => {
+    vi.mocked(devicesApi.get)
+      .mockResolvedValueOnce(DEVICE as never)
+      .mockRejectedValue(new ApiError("Device 599002 not found", 404));
+    const client = renderAt("/devices/599002");
+    await screen.findByText("objects panel");
+    await act(() => client.refetchQueries());
+    expect(await screen.findByRole("heading", { name: "Device 599002 not found" })).toBeInTheDocument();
+  });
+
   it("says a non-numeric device id isn't found, without asking the server", async () => {
     renderAt("/devices/abc");
     expect(await screen.findByRole("heading", { name: "Device abc not found" })).toBeInTheDocument();

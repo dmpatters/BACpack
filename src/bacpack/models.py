@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from sqlalchemy import ForeignKey, Index, JSON, UniqueConstraint, delete, event, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm.attributes import flag_modified
 
 from .db import Base
 from .secrets_store import EncryptedHeaders, EncryptedText
@@ -401,12 +402,17 @@ class BacnetObject(Base):
     )
 
     def queue_manual_write(self, value) -> None:
-        self.runtime.pending_manual_value = value
-        self.runtime.pending_manual_queued = True
+        self._queue_write("manual", value)
 
     def queue_feed_write(self, value) -> None:
-        self.runtime.pending_feed_value = value
-        self.runtime.pending_feed_queued = True
+        self._queue_write("feed", value)
+
+    def _queue_write(self, slot: str, value) -> None:
+        # Both columns go into the UPDATE even when unchanged since loading:
+        # the device process may have cleared the slot since.
+        for name, new in ((f"pending_{slot}_value", value), (f"pending_{slot}_queued", True)):
+            setattr(self.runtime, name, new)
+            flag_modified(self.runtime, name)
 
     def __repr__(self) -> str:
         return (

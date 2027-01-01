@@ -1,9 +1,11 @@
 import { Fragment } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { BacnetObjectDTO } from "../api/types";
+import { isCommandable } from "../utils/objectTypes";
 import { KIND_LABELS } from "../utils/simulation";
 import { unitShort } from "../utils/units";
 import Card from "./Card";
+import { EmptyValue } from "./DataTable";
 import { useObjectPage } from "./ObjectPageContext";
 
 function plural(n: number, one: string, many: string): string {
@@ -14,8 +16,10 @@ function plural(n: number, one: string, many: string): string {
 function summary(slug: string, obj: BacnetObjectDTO): string {
   switch (slug) {
     case "general": {
-      const units = unitShort(obj.units);
-      return `${obj.bacnet_writable ? "Writable by clients" : "Read only"}${units ? `, ${units}` : ""}`;
+      const writeMatters =
+        isCommandable(obj.object_type) || obj.object_type === "schedule" || obj.object_type === "calendar";
+      const access = writeMatters ? (obj.bacnet_writable ? "Writable by clients" : "Read only") : "";
+      return [access, unitShort(obj.units)].filter(Boolean).join(", ");
     }
     case "trending":
       if (!obj.trended) return "Not trended";
@@ -63,7 +67,7 @@ export default function ThisObjectCard() {
                   {t.label}
                 </Link>
               </dt>
-              <dd>{summary(t.slug, obj)}</dd>
+              <dd>{summary(t.slug, obj) || <EmptyValue />}</dd>
             </Fragment>
           ))}
         {obj.fed_by_connector_id != null && (

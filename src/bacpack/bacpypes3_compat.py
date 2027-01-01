@@ -26,7 +26,18 @@ from bacpypes3.apdu import (
     UnconfirmedEventNotificationRequest,
 )
 from bacpypes3.appservice import ABORTED
-from bacpypes3.basetypes import DateRange, EventState, Reliability, TimeStamp
+from bacpypes3.basetypes import (
+    COVSubscription,
+    DateRange,
+    DeviceAddress,
+    EventState,
+    ListOfCOVSubscription,
+    ObjectPropertyReference,
+    Recipient,
+    RecipientProcess,
+    Reliability,
+    TimeStamp,
+)
 from bacpypes3.constructeddata import AnyAtomic
 from bacpypes3.local.cmd import Commandable, PriorityArray
 from bacpypes3.pdu import Address, LocalBroadcast, LocalStation, RemoteBroadcast, RemoteStation
@@ -134,6 +145,7 @@ OVERRIDES = {
         "objects/multistate.MultiStateInputObjectIR/MultiStateValueObjectIR/AlarmingMultiStateOutputObject",
         "hand-built property lists for the IR classes",
     ),
+    "bacpypes3.service.cov.ChangeOfValueServices.cov_confirmation": (_APP, "logs a refusal once a minute; upstream raises it into the loop"),
     "bacpypes3.service.cov.ChangeOfValueServices.cov_notification": (_APP, "traffic log"),
     "bacpypes3.service.cov.ChangeOfValueServices.do_SubscribeCOVRequest": (_APP, "traffic log"),
     "bacpypes3.service.device.WhoIsIAmServices.do_IAmRequest": (_APP, "traffic log; records every I-Am in the device-info cache"),
@@ -167,6 +179,7 @@ DEPENDS_ON = {
     "bacpypes3.basetypes.TimeStamp.as_dateTime": "what _DateTimeStamp.as_time returns",
     "bacpypes3.local.cmd.Commandable.__setattr__": "store_priority_array_raw goes around it",
     "bacpypes3.local.cmd.PriorityArray.__setitem__": "store_priority_array_raw goes around it",
+    "bacpypes3.local.cov.COVDetection.__init__": "cov_subscriptions (active_cov_subscriptions)",
     "bacpypes3.local.cov.COVDetection.send_cov_notifications": "restore_cov_subscriptions sends one per moved subscription",
     "bacpypes3.local.cov.DetectionMonitor.property_change": "call_soon through the running loop (DeferredLoopWork)",
     "bacpypes3.local.event.EventAlgorithm._execute": (
@@ -181,7 +194,7 @@ DEPENDS_ON = {
         "that evaluates the event algorithm again"),
     "bacpypes3.local.event.EventAlgorithm.state_transition_cancel": (
         "clears _transition_timeout_handle (has_pending_transition); _execute_fault_first calls it"),
-    "bacpypes3.local.object.Algorithm.__init__": "_execute_enabled/_execute_handle (schedule_algorithm_run, cancel_algorithm_run)",
+    "bacpypes3.local.object.Algorithm.__init__": "_execute_enabled/_execute_handle (schedule_algorithm_run, cancel_algorithm_run); monitoring_object/monitored_object (_execute_fault_first)",
     "bacpypes3.local.object.Object.__init__": "creates _property_monitors as a defaultdict(list) (property_monitors); ensure_future(_post_init) through the running loop (DeferredLoopWork)",
     "bacpypes3.local.object.Object.__getattribute__": "looks up inspect as a module global (the getattr_static swap)",
     "bacpypes3.local.object.Object.__setattr__": (
@@ -194,7 +207,7 @@ DEPENDS_ON = {
     "bacpypes3.local.object.Parameter.property_change": "the call_soon deferral schedule_algorithm_run copies; call_soon through the running loop (DeferredLoopWork)",
     "bacpypes3.local.schedule.ScheduleObject.__init__": "queues a call_soon whose handle overwrites _interpret_schedule_handle, as the timer does, which is why interpret_schedule cancels first (cancel_pending_interpretation); call_soon through the running loop (DeferredLoopWork)",
     "bacpypes3.local.schedule.ScheduleObject.eval": "looks up match_date_range and Null as module globals (the schedule swaps); keeps one value and one next-transition slot per Event_Priority, last entry wins (ScheduleEvaluationHeld inverts that for a shared priority by reversing the list)",
-    "bacpypes3.local.schedule.ScheduleObject.interpret_schedule": "arms _interpret_schedule_handle, overwriting the constructor's queued call or the previous timer (cancel_pending_interpretation)",
+    "bacpypes3.local.schedule.ScheduleObject.interpret_schedule": "arms _interpret_schedule_handle, overwriting the constructor's queued call or the previous timer (cancel_pending_interpretation); clamp_pending_interpretation re-arms it",
     "bacpypes3.local.schedule.date_in_calendar_entry": "looks up match_date_range as a module global (the wildcard swap)",
     "bacpypes3.local.schedule.match_date_range": "wrapped by _match_date_range_with_wildcards",
     "bacpypes3.primitivedata.Date.now": "calls time.time() as a module global (the device clock swap)",
@@ -203,7 +216,7 @@ DEPENDS_ON = {
     "bacpypes3.service.cov.ChangeOfValueServices.add_subscription": "indexes _cov_detections by cov.obj_ref.objectIdentifier (restore_cov_subscriptions)",
     "bacpypes3.service.cov.ChangeOfValueServices.do_SubscribeCOVRequest": "matches a renewal on client_addr, proc_id and obj_id among a detection's cov_subscriptions, and keeps the subscription's confirmed (set_cov_subscription_confirmed)",
     "bacpypes3.service.cov.Subscription.renew_subscription": "changes only the lifetime, so confirmed set beforehand stays (set_cov_subscription_confirmed)",
-    "bacpypes3.service.cov.Subscription.__init__": "cancel_handle, covIncrement and a call_later on obj._app (take/restore_cov_subscriptions)",
+    "bacpypes3.service.cov.Subscription.__init__": "cancel_handle, covIncrement and a call_later on obj._app (take/restore_cov_subscriptions); active_cov_subscriptions reads cancel_handle, client_addr, proc_id, obj_id, confirmed",
     "bacpypes3.service.device.WhoIsFuture.match": "a Who-Is for one instance resolves on its first I-Am; the notification send waits on that",
     "bacpypes3.service.object.read_property_to_result_element": "the RPM handler's per-property read; a None object gives an unknown-object element",
 }
@@ -568,28 +581,60 @@ def _undelivered_text(exc: BaseException) -> str:
     return f"not sent: {text or type(exc).__name__}"
 
 
-def _log_undelivered(notifying, recipient_text, process_identifier, transition, outcome) -> None:
-    app = notifying._app
+def _log_once_a_minute(app, key, message: str, *args) -> None:
+    """A warning per `key` at most once in _REFUSAL_LOG_SECONDS; `message`
+    ends with a %s for the count left out."""
     refusals = vars(app).setdefault("_notification_refusals", {})
     now = time.monotonic()
-    next_at, left_out = refusals.get(recipient_text, (0.0, 0))
+    next_at, left_out = refusals.get(key, (0.0, 0))
     if now < next_at:
-        refusals[recipient_text] = (next_at, left_out + 1)
+        refusals[key] = (next_at, left_out + 1)
         return
-    refusals[recipient_text] = (now + _REFUSAL_LOG_SECONDS, 0)
-    more = f" ({left_out} more since the last)" if left_out else ""
-    logger.warning(
+    refusals[key] = (now + _REFUSAL_LOG_SECONDS, 0)
+    logger.warning(message, *args, f" ({left_out} more since the last)" if left_out else "")
+
+
+def _log_undelivered(notifying, recipient_text, process_identifier, transition, outcome) -> None:
+    _log_once_a_minute(
+        notifying._app,
+        recipient_text,
         "event notification from %s to %s, process ID %s, %s: %s%s",
         log_names.live_object_ref(notifying),
         recipient_text,
         process_identifier,
         transition,
         outcome,
-        more,
+    )
+
+
+def log_cov_confirmation(app, cov, future) -> None:
+    """Logs a confirmed COV notification that wasn't acknowledged."""
+    if future.cancelled():
+        return
+    exc = future.exception()
+    if exc is None:
+        return
+    recipient = address_text(cov.client_addr)
+    # A cancelled subscription has dropped its object.
+    name = log_names.live_object_ref(cov.obj_ref) if cov.obj_ref is not None else str(cov.obj_id)
+    _log_once_a_minute(
+        app,
+        ("cov", recipient),
+        "COV notification from %s to %s, process ID %s: %s%s",
+        name,
+        recipient,
+        cov.proc_id,
+        _undelivered_text(exc),
     )
 
 
 _UPSTREAM_EXECUTE = _event_module.EventAlgorithm._execute
+
+
+def on_fault_to_fault(obj, callback) -> None:
+    """Call `callback` when `obj` goes from one fault to another, which leaves
+    eventState unchanged and so reaches no property monitor."""
+    obj._bacpack_on_fault_to_fault = callback
 
 
 def _execute_fault_first(self) -> None:
@@ -619,6 +664,9 @@ def _execute_fault_first(self) -> None:
         old = None if change is None else change[0]
         if old in (None, Reliability.noFaultDetected) or old == current:
             return
+        callback = getattr(self.monitoring_object or self.monitored_object, "_bacpack_on_fault_to_fault", None)
+        if callback is not None:
+            callback()
     if has_pending_transition(self):
         self.state_transition_cancel()
     self._current_state = state
@@ -910,6 +958,20 @@ def cancel_pending_interpretation(schedule_obj) -> None:
         handle.cancel()
 
 
+def clamp_pending_interpretation(schedule_obj, shortest: float, longest: float) -> None:
+    """Re-arm interpret_schedule's timer if it is due sooner than `shortest`
+    seconds or later than `longest`."""
+    handle = getattr(schedule_obj, "_interpret_schedule_handle", None)
+    if not isinstance(handle, asyncio.TimerHandle) or handle.cancelled():
+        return
+    loop = asyncio.get_running_loop()
+    delay = handle.when() - loop.time()
+    clamped = min(max(delay, shortest), longest)
+    if clamped != delay:
+        handle.cancel()
+        schedule_obj._interpret_schedule_handle = loop.call_later(clamped, schedule_obj.interpret_schedule)
+
+
 def enum_name_maps(enum_class) -> tuple:
     """An Enumerated class's names: (every spelling, kebab and camel ->
     number; number -> camelCase; number -> kebab-case)."""
@@ -975,6 +1037,34 @@ def take_cov_subscriptions(app, obj) -> list:
         detection.cancel_subscription(cov)
     detection.unbind()
     return taken
+
+
+def active_cov_subscriptions(app) -> list:
+    """Every live SubscribeCOV subscription, as Active_COV_Subscriptions entries."""
+    detections = list(app._cov_detections.values())
+    if not detections:
+        return ListOfCOVSubscription()
+    now = asyncio.get_running_loop().time()
+    entries = []
+    for detection in detections:
+        for cov in detection.cov_subscriptions:
+            handle = cov.cancel_handle
+            entry = COVSubscription(
+                recipient=RecipientProcess(
+                    recipient=Recipient(address=DeviceAddress(cov.client_addr)),
+                    processIdentifier=cov.proc_id,
+                ),
+                monitoredPropertyReference=ObjectPropertyReference(
+                    objectIdentifier=cov.obj_id,
+                    propertyIdentifier=detection.monitored_property_reference or "presentValue",
+                ),
+                issueConfirmedNotifications=bool(cov.confirmed),
+                timeRemaining=0 if handle is None else max(0, math.ceil(handle.when() - now)),
+            )
+            if cov.covIncrement is not None:
+                entry.covIncrement = cov.covIncrement
+            entries.append(entry)
+    return ListOfCOVSubscription(entries)
 
 
 def set_cov_subscription_confirmed(app, client_addr, proc_id, obj_id, confirmed) -> None:

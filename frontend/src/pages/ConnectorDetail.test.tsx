@@ -199,6 +199,23 @@ describe("ConnectorDetail", () => {
   };
   const ai = { id: 1, deviceName: "WS", name: "OAT", object_type: "analog-input", instance_number: 1 };
 
+  it("drops a failed save's message when another row is edited", async () => {
+    vi.mocked(connectorsApi.mappings.update).mockRejectedValue(new Error("boom"));
+    renderPage(undefined, {
+      mappings: [mapping, { ...mapping, id: 8, object_id: 2, json_path: "data.h" }],
+      objects: [ai, { ...ai, id: 2, name: "RH", instance_number: 2 }],
+    });
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Mappings" });
+    await user.click(within(table).getAllByRole("button", { name: "Edit" })[0]);
+    await user.click(screen.getByRole("button", { name: "Save mapping" }));
+    await screen.findByText(/Couldn't save the mapping/);
+
+    await user.click(within(table).getAllByRole("button", { name: "Edit" })[1]);
+
+    expect(screen.queryByText(/Couldn't save the mapping/)).not.toBeInTheDocument();
+  });
+
   // The add form offers only objects the API accepts.
   it("leaves out schedules and greys out objects another connector feeds", async () => {
     const user = userEvent.setup();

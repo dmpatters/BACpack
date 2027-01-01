@@ -2544,3 +2544,26 @@ async def test_a_read_in_flight_leaves_another_connectors_mapping_alone(session_
 
     assert _slot(first, 10) is None and _slot(second, 10) == 50.0
     assert runner._fed == {ids["mapping"]: ("analog-value", 2)}
+
+
+@pytest.mark.asyncio
+async def test_a_long_interval_is_kept_between_failed_polls(session_factory):
+    ids = _setup(session_factory)
+    with session_factory() as session:
+        session.get(Connector, ids["connector"]).poll_interval_seconds = 3600
+        session.commit()
+    client = FakeClient()
+    client.fail = ClientError("no response within 1 s", kind="transport")
+    runner = BacnetConnectorRunner(session_factory, _app(session_factory), 1, client=client)
+    loop = asyncio.get_running_loop()
+
+    for _ in range(3):
+        runner._due[ids["connector"]] = 0.0
+        before = loop.time()
+        await _run(runner)
+        assert 3599 <= runner._due[ids["connector"]] - before <= 3605
+
+    [config] = runner._configs
+    before = loop.time()
+    runner._record_unexpected_failure(config, runner._status[config.id], before, RuntimeError("boom"))
+    assert runner._due[config.id] - before == pytest.approx(3600)

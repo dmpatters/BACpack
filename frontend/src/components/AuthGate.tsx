@@ -34,6 +34,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   const needsLogin = state?.mode === "login" && !state.signed_in;
   useEffect(() => {
+    // With the login off there is no session left to restore.
+    if (state?.mode === "none") setExpired(false);
     if (state && state.mode !== null && !needsLogin) {
       if (!appShownRef.current) setExpired(false);
       setAppShown(true);

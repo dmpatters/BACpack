@@ -18,7 +18,7 @@ from bacpypes3.primitivedata import ObjectIdentifier
 from bacpack import pending_writes
 from bacpack.object_builder import build_application
 from bacpack.bacnet import write_manual_value
-from bacpack.models import BacnetObject, Device
+from bacpack.models import BacnetObject, Device, ObjectRuntime
 from bacpack.pending_writes import PendingWritePoller
 
 
@@ -509,3 +509,32 @@ async def test_pending_feed_and_connector_feed_are_paused(session_factory):
     assert fault_cover.get(object_id).last_driver == (True, 42.0)
     with session_factory() as session:
         assert session.get(BacnetObject, object_id).runtime.pending_feed_queued is False
+
+
+@pytest.mark.parametrize("slot", ["manual", "feed"])
+@pytest.mark.parametrize("value", [5.0, None])
+def test_a_write_queued_over_a_slot_just_cleared_is_kept(session_factory, slot, value):
+    with session_factory() as session:
+        obj = BacnetObject(
+            device=Device(id=1, name="D"), object_type="analog-value", instance_number=1, name="AV-1"
+        )
+        session.add(obj)
+        getattr(obj, f"queue_{slot}_write")(value)
+        session.commit()
+        object_id = obj.id
+
+    with session_factory() as request:
+        obj = request.get(BacnetObject, object_id)
+        assert getattr(obj.runtime, f"pending_{slot}_queued")  # loaded before the clear
+        with session_factory() as device:
+            runtime = device.get(ObjectRuntime, object_id)
+            setattr(runtime, f"pending_{slot}_value", None)
+            setattr(runtime, f"pending_{slot}_queued", False)
+            device.commit()
+        getattr(obj, f"queue_{slot}_write")(value)
+        request.commit()
+
+    with session_factory() as session:
+        runtime = session.get(ObjectRuntime, object_id)
+        assert getattr(runtime, f"pending_{slot}_queued")
+        assert getattr(runtime, f"pending_{slot}_value") == value

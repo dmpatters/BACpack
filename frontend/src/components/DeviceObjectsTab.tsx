@@ -10,7 +10,7 @@ import { FlagHeaders } from "./FlagChips";
 import BulkEditPanel from "./BulkEditPanel";
 import BulkSimulatePanel from "./BulkSimulatePanel";
 import BulkFaultInjectionPanel from "./BulkFaultInjectionPanel";
-import { commonFamily } from "../utils/simulation";
+import { commonFamily, simFamily } from "../utils/simulation";
 import { isMultiState } from "../utils/objectForm";
 import StateEditor from "./StateEditor";
 import CalendarEntryFields from "./CalendarEntryFields";
@@ -59,6 +59,9 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
   // Simulate's draft belongs to a value family; it stays across a selection
   // that is momentarily empty.
   const simulateFamily = useRef("none");
+  // The bulk fault draft belongs to the value families selected, which decide
+  // what it offers; it stays across a selection that is momentarily empty.
+  const faultFamilies = useRef("");
   // Bumped by a successful apply, so the bulk panels start clean next time.
   const [applied, setApplied] = useState(0);
   const navigate = useNavigate();
@@ -226,6 +229,8 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
   const selectedTypes = objects.filter((o) => selected.has(o.id)).map((o) => o.object_type);
   const selectedFamily = commonFamily(selectedTypes);
   if (selectedFamily) simulateFamily.current = selectedFamily;
+  const families = [...new Set(selectedTypes.map((t) => simFamily(t) ?? "none"))].sort().join("+");
+  if (families) faultFamilies.current = families;
 
   return (
     <>
@@ -319,7 +324,7 @@ export default function DeviceObjectsTab({ deviceId }: { deviceId: number }) {
         onClose={() => setPanel(null)}
       >
         <BulkFaultInjectionPanel
-          key={applied}
+          key={`${applied}:${faultFamilies.current}`}
           objectTypes={selectedTypes}
           selectedCount={selected.size}
           applying={applyFault.isPending}

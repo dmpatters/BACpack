@@ -10,11 +10,12 @@ write_property don't need the transport layer to do their job.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
-from bacpypes3.apdu import SubscribeCOVRequest
+from bacpypes3.apdu import RejectPDU, SubscribeCOVRequest
 from bacpypes3.pdu import Address
-from bacpypes3.primitivedata import Null, Unsigned
+from bacpypes3.primitivedata import Null, ObjectIdentifier, PropertyIdentifier, Real, Unsigned
 
 from bacpack.object_builder import build_application
 from bacpack.bacnet import write_feed_value
@@ -502,3 +503,56 @@ async def test_a_renewal_with_the_same_mode_still_renews_the_lifetime():
     [state] = bacpypes3_compat.take_cov_subscriptions(app, av)
     assert state.confirmed is True
     assert state.lifetime > 60
+
+
+def _subscribed_app(confirmed=False):
+    row = BacnetObject(object_type="analog-value", instance_number=1, name="AV-1", units="percent")
+    app = build_application(Device(id=599001, name="Test Device", vendor_identifier=999), [row])
+    app.response = lambda apdu: asyncio.sleep(0)
+    request = SubscribeCOVRequest(
+        subscriberProcessIdentifier=3, monitoredObjectIdentifier=("analog-value", 1),
+        issueConfirmedNotifications=confirmed, lifetime=300,
+    )
+    request.pduSource = Address("192.168.1.99")
+    return app, request
+
+
+@pytest.mark.asyncio
+async def test_active_cov_subscriptions_lists_a_subscription():
+    app, request = _subscribed_app()
+    app.cov_notification = lambda cov, apdu: None
+    await app.do_SubscribeCOVRequest(request)
+
+    [entry] = app.device_object.activeCovSubscriptions
+
+    assert entry.recipient.processIdentifier == 3
+    assert bytes(entry.recipient.recipient.address.macAddress) == Address("192.168.1.99").addrAddr
+    assert entry.monitoredPropertyReference.objectIdentifier == ObjectIdentifier(("analog-value", 1))
+    assert entry.monitoredPropertyReference.propertyIdentifier == PropertyIdentifier("presentValue")
+    assert not entry.issueConfirmedNotifications
+    assert 298 <= entry.timeRemaining <= 300
+    app.device_object.activeCovSubscriptions.encode()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_cov_notification_is_logged_once(caplog):
+    app, request = _subscribed_app(confirmed=True)
+
+    def refuse(apdu):
+        future = asyncio.get_running_loop().create_future()
+        future.set_exception(RejectPDU(reason="unrecognizedService"))
+        return future
+
+    app.request = refuse
+    with caplog.at_level(logging.WARNING):
+        await app.do_SubscribeCOVRequest(request)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await app.get_object_name("AV-1").write_property("presentValue", Real(9.0), priority=8)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    [line] = [r.getMessage() for r in caplog.records if r.name == "bacpack.bacpypes3_compat"]
+    assert line.startswith('COV notification from analog-value:1 "AV-1" to 192.168.1.99, process ID 3')
+    assert "refused, reject" in line
+    assert not [r for r in caplog.records if r.name == "asyncio"]

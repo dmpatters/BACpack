@@ -405,4 +405,31 @@ describe("DeviceClientTab", () => {
     await user.click(screen.getByRole("button", { name: "Open clone" }));
     expect(await screen.findByRole("dialog", { name: "Clone device 1234" })).toBeInTheDocument();
   });
+
+  it("drops an answer that arrives after another point is picked", async () => {
+    let answer!: (v: { value: number }) => void;
+    let fail!: (e: Error) => void;
+    vi.mocked(clientToolApi.read).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    vi.mocked(clientToolApi.write).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(screen.getByRole("button", { name: "Who-Is" }));
+    await user.click(await screen.findByRole("button", { name: "Browse" }));
+    const objects = await screen.findByRole("table", { name: "Remote objects" });
+    const select = (name: string) =>
+      user.click(within(within(objects).getByText(name).closest("tr")!).getByRole("button", { name: "Select" }));
+
+    await select("Setpoint");
+    await user.click(screen.getByRole("button", { name: "Read" }));
+    await select("Remote");
+    await act(async () => answer({ value: 72.5 }));
+    expect(screen.queryByText("72.5")).not.toBeInTheDocument();
+
+    await select("Setpoint");
+    await user.type(screen.getByLabelText("Value"), "68");
+    await user.click(screen.getByRole("button", { name: "Write" }));
+    await select("Remote");
+    await act(async () => fail(new Error("write-access-denied")));
+    expect(screen.queryByText(/write-access-denied/)).not.toBeInTheDocument();
+  });
 });

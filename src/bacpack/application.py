@@ -353,6 +353,13 @@ class LoggingApplication(Application):
             )
         await super().do_SubscribeCOVRequest(apdu)
 
+    def cov_confirmation(self, cov, future) -> None:
+        # Upstream calls future.result(), so every refusal raised into the loop.
+        bacpypes3_compat.log_cov_confirmation(self, cov, future)
+
+    def get_active_cov_subscriptions(self):
+        return bacpypes3_compat.active_cov_subscriptions(self)
+
     def cov_notification(self, cov, apdu) -> None:
         # Swallowed by request(): the traffic log mustn't say it was sent.
         if self._suppresses(apdu):

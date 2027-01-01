@@ -197,6 +197,16 @@ describe("FaultInjectionTab", () => {
     expect(refused).toHaveTextContent("property: write-access-denied");
   });
 
+  it("says the controller didn't answer a write that timed out", () => {
+    renderTab(
+      withStatus({
+        last_refused: { at: "2026-11-27T14:03:07+00:00", step: null, what: "cleanup present-value", error: "communication: timeout" },
+      })
+    );
+    expect(screen.getByText(/The controller didn't answer a write/)).toHaveTextContent("cleanup present-value");
+    expect(screen.queryByText(/refused a write/)).not.toBeInTheDocument();
+  });
+
   it("shows Cleanup pending", () => {
     renderTab(withStatus({ cleanup_pending: true }));
     expect(screen.getByText("Cleanup pending")).toBeInTheDocument();

@@ -652,4 +652,42 @@ describe("Objects tab panels: focus and fresh bulk forms", () => {
     await user.click(screen.getByRole("button", { name: "Edit selected" }));
     expect(screen.getByRole("checkbox", { name: "Set description" })).not.toBeChecked();
   });
+
+  const binary = { ...b, id: 12, object_type: "binary-value", name: "BV-C", instance_number: 1 };
+  const multi = { ...b, id: 13, object_type: "multi-state-value", name: "MSV-D", instance_number: 1 };
+
+  it("doesn't carry an exact value into a selection of another family", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValue([a, binary] as never);
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select AV-A"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    await user.selectOptions(screen.getByLabelText("State"), "Exact value");
+    await user.type(screen.getByLabelText("Value"), "5");
+
+    await user.click(screen.getByLabelText("Select BV-C"));
+
+    expect(screen.getByLabelText("State")).toHaveValue("normal");
+    expect(screen.queryByLabelText("Value")).not.toBeInTheDocument();
+  });
+
+  it("doesn't carry a state from one mix of families into another", async () => {
+    vi.mocked(objectsApi.list).mockResolvedValue([a, binary, multi] as never);
+    const user = renderTab();
+    await user.click(await screen.findByLabelText("Select BV-C"));
+    await user.click(screen.getByLabelText("Select MSV-D"));
+    await user.click(screen.getByRole("button", { name: "Fault Injection on selected" }));
+    await user.selectOptions(screen.getByLabelText("State"), "Alarm");
+
+    await user.click(screen.getByLabelText("Select AV-A"));
+
+    // The select shows its first option for a state it no longer offers, so
+    // only what is sent tells a clean draft from a stale one.
+    vi.mocked(objectsApi.batchUpdate).mockResolvedValue([a, binary, multi] as never);
+    vi.mocked(faultSequenceApi.start).mockResolvedValue(a as never);
+    await user.click(screen.getByRole("button", { name: "Apply and start" }));
+    await vi.waitFor(() => expect(objectsApi.batchUpdate).toHaveBeenCalled());
+    expect(vi.mocked(objectsApi.batchUpdate).mock.lastCall?.[2]).toMatchObject({
+      fault_sequence: { steps: [{ state: "normal", seconds: 60 }] },
+    });
+  });
 });

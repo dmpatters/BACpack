@@ -25,7 +25,7 @@ from bacpack import engine as engine_module
 from bacpack import timeutil
 from bacpack.device_process import _bind_error_message
 from bacpack.engine import EngineError, EngineManager, _save_off_loop
-from bacpack.models import Device, DeviceRuntime, get_or_create_settings
+from bacpack.models import BacnetObject, Device, DeviceRuntime, ObjectRuntime, get_or_create_settings
 from tests.fakes import FAKE_PID_BASE, FakeProcess
 from tests.loop_gap import assert_waited_off_the_loop, run_while_locked
 
@@ -2512,3 +2512,124 @@ async def test_a_start_after_the_wait_forgets_the_device_was_waiting(session_fac
 
     assert engine.is_running(1)
     assert not engine._unjudged
+
+
+@pytest.mark.asyncio
+async def test_a_stop_cut_off_by_a_parent_restart_ends_stopped(session_factory):
+    _add_device(session_factory, 1, status="stopping", resume=True)
+    with session_factory() as session:
+        session.get(Device, 1).runtime.process_pid = FAKE_PID_BASE + 1
+        session.commit()
+    engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
+
+    await engine.reattach_running_devices()
+
+    assert _runtime(session_factory, 1) == ("stopped", True, None)
+    assert not engine.is_running(1)
+
+
+@pytest.mark.asyncio
+async def test_a_child_still_stopping_is_tracked(session_factory):
+    _add_device(session_factory, 1, status="stopping")
+    with session_factory() as session:
+        runtime = session.get(Device, 1).runtime
+        runtime.process_pid = os.getpid()
+        runtime.process_started_at = dt.datetime.fromtimestamp(psutil.Process().create_time(), tz=dt.timezone.utc)
+        session.commit()
+    engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
+
+    await engine.reattach_running_devices()
+
+    assert 1 in engine.processes
+    assert _runtime(session_factory, 1)[0] == "stopping"
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_child_still_stopping_is_left_to_the_resume_task(session_factory):
+    """Tracked, the resume task would skip it, and nothing would start the
+    device once the old child has gone."""
+    _add_device(session_factory, 1, status="stopping", resume=True)
+    with session_factory() as session:
+        runtime = session.get(Device, 1).runtime
+        runtime.process_pid = os.getpid()
+        runtime.process_started_at = dt.datetime.fromtimestamp(psutil.Process().create_time(), tz=dt.timezone.utc)
+        session.commit()
+    processes: dict = {}
+    engine = EngineManager(session_factory, process_factory=_factory(processes), db_path="db.sqlite")
+
+    await engine.reattach_running_devices()
+    assert not engine.is_running(1)
+
+    async def flip():
+        while 1 not in processes:
+            await asyncio.sleep(0)
+        await _mark_running(session_factory, 1)
+
+    asyncio.ensure_future(flip())
+    await engine.resume_remembered_devices(retry_seconds=0.01, give_up_seconds=1.0)
+
+    assert _runtime(session_factory, 1)[:2] == ("running", False)
+
+
+def _queue_on_a_point(session_factory, device_id) -> int:
+    with session_factory() as session:
+        obj = BacnetObject(device_id=device_id, object_type="analog-value", instance_number=1, name="AV-1")
+        session.add(obj)
+        session.flush()
+        obj.queue_manual_write(5.0)
+        obj.queue_feed_write(None)
+        session.commit()
+        return obj.id
+
+
+def _slots(session_factory, object_id):
+    with session_factory() as session:
+        r = session.get(ObjectRuntime, object_id)
+        return r.pending_manual_queued, r.pending_manual_value, r.pending_feed_queued, r.pending_feed_value
+
+
+@pytest.mark.asyncio
+async def test_start_drops_writes_still_queued_from_before_it(session_factory):
+    _add_device(session_factory, 1)
+    object_id = _queue_on_a_point(session_factory, 1)
+    with session_factory() as session:
+        session.get(Device, 1).runtime.pending_clock_offset = 60.0
+        session.commit()
+    seen = []
+    processes: dict = {}
+
+    def factory(db_path, device_id):
+        process = FakeProcess(db_path, device_id)
+        processes[device_id] = process
+        start = process.start
+
+        def look_then_start():
+            seen.append(_slots(session_factory, object_id))  # before anything says "running"
+            start()
+
+        process.start = look_then_start
+        return process
+
+    engine = EngineManager(session_factory, process_factory=factory, db_path="db.sqlite")
+    await _start_tracked(engine, session_factory, processes, 1)
+
+    assert seen == [(False, None, False, None)]
+    with session_factory() as session:
+        assert session.get(Device, 1).runtime.pending_clock_offset == 60.0
+
+
+@pytest.mark.asyncio
+async def test_reattach_keeps_queued_writes(session_factory):
+    _add_device(session_factory, 1, status="running")
+    object_id = _queue_on_a_point(session_factory, 1)
+    with session_factory() as session:
+        runtime = session.get(Device, 1).runtime
+        runtime.process_pid = os.getpid()
+        runtime.process_started_at = dt.datetime.fromtimestamp(psutil.Process().create_time(), tz=dt.timezone.utc)
+        session.commit()
+    engine = EngineManager(session_factory, process_factory=_factory({}), db_path="db.sqlite")
+
+    await engine.reattach_running_devices()
+
+    assert engine.is_running(1)
+    assert _slots(session_factory, object_id) == (True, 5.0, True, None)

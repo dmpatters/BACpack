@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from bacpypes3.basetypes import Reliability, StatusFlags
+from bacpypes3.basetypes import EventState, Reliability, StatusFlags
 from bacpypes3.primitivedata import Unsigned
 
 from .application import LoggingApplication
@@ -231,17 +231,20 @@ def _add_schedule_kwargs(kwargs: dict, obj: BacnetObject) -> None:
 
 
 def _attach_ack_reset(built) -> None:
-    def _reset_acked_transition_on_state_change(old_value, new_value) -> None:
-        if old_value == new_value:
-            return
-        index = state_group_index(new_value)
+    def clear_ack(state) -> None:
+        index = state_group_index(state)
         if not transition_needs_ack(built, index):
             return
         acked = list(built.ackedTransitions)
         acked[index] = False
         built.ackedTransitions = acked
 
-    bacpypes3_compat.property_monitors(built, "eventState").append(_reset_acked_transition_on_state_change)
+    def on_state_change(old_value, new_value) -> None:
+        if old_value != new_value:
+            clear_ack(new_value)
+
+    bacpypes3_compat.property_monitors(built, "eventState").append(on_state_change)
+    bacpypes3_compat.on_fault_to_fault(built, lambda: clear_ack(EventState.fault))
     withhold_disabled_notifications(bacpypes3_compat.event_algorithm(built))
 
 

@@ -300,7 +300,10 @@ export default function FaultInjectionTab({ deviceId, obj }: { deviceId: number;
       <ActionStatus action={remove} failed="Couldn't remove" />
       {status?.last_refused && (
         <Callout tone="danger">
-          The controller refused a write ({status.last_refused.what}
+          {status.last_refused.error === "communication: timeout"
+            ? "The controller didn't answer a write"
+            : "The controller refused a write"}{" "}
+          ({status.last_refused.what}
           {status.last_refused.step !== null ? `, step ${status.last_refused.step}` : ""}) at{" "}
           {formatUtcTime(status.last_refused.at)}: {status.last_refused.error}
         </Callout>

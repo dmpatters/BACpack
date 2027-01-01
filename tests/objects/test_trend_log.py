@@ -855,6 +855,20 @@ def test_log_datum_variant_per_value_family(family, variant):
     assert [name for name in ("booleanValue", "realValue", "enumValue", "unsignedValue") if getattr(datum, name) is not None] == [variant]
 
 
+@pytest.mark.parametrize(
+    "family, value",
+    [
+        ("binary-value", 21.5), ("binary", 2.0), ("boolean", 0.5),
+        ("multi-state-value", 2.7), ("multi-state-value", -1.0), ("multi-state", float("inf")),
+    ],
+)
+def test_a_value_the_family_cannot_hold_is_sent_as_real(family, value):
+    sample = TrendSample(object_id=1, value=value, timestamp=dt.datetime(2026, 10, 1, 12, 0), kind="sample")
+    datum = _log_record_from_sample(sample, family).logDatum
+    assert datum.realValue == pytest.approx(value)
+    assert datum.enumValue is None and datum.unsignedValue is None and datum.booleanValue is None
+
+
 @pytest.mark.asyncio
 async def test_calendar_trend_log_uses_the_boolean_family(session_factory):
     with session_factory() as session:

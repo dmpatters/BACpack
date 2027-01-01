@@ -15,12 +15,13 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Set, TypeVar
 
 import psutil
 from bacpypes3.pdu import IPv4Address
+from sqlalchemy import or_, select, update
 
 from . import device_clock, timeutil
 from .db import get_db_path
 from .device_process import is_port_in_use_error, run_device_process
 from .process_identity import read_boot_id, record_identity, started_since_boot
-from .models import Device, DeviceRuntime, get_or_create_settings
+from .models import BacnetObject, Device, DeviceRuntime, ObjectRuntime, get_or_create_settings
 
 logger = logging.getLogger(__name__)
 
@@ -125,9 +126,9 @@ STARTUP_GRACE_MARGIN_SECONDS = 5.0
 RESUME_RETRY_SECONDS = 10.0
 RESUME_GIVE_UP_SECONDS = 300.0
 
-# Rows that claim a live child. A parent that doesn't track one re-checks it
-# at startup and on every health-check tick.
-_UNTRACKED_STATUSES = ("running", "starting", "reinitializing")
+# Rows that claim a live child, or a stop not yet finished.  A parent that
+# doesn't track one re-checks it at startup and on every health-check tick.
+_UNTRACKED_STATUSES = ("running", "starting", "reinitializing", "stopping")
 # A child that dies in one of these crashed (or, found gone at startup, was
 # cut off by a power-off and is restored).
 _LIVE_STATUSES = ("running", "starting")
@@ -401,6 +402,19 @@ class EngineManager:
             device.runtime.process_status = "starting"
             device.runtime.process_pid = None
             device.runtime.process_error = None
+            # A write still queued was meant for the last run. Cleared before
+            # "running", which is when the API starts queueing again.
+            session.execute(
+                update(ObjectRuntime)
+                .where(
+                    ObjectRuntime.object_id.in_(select(BacnetObject.id).where(BacnetObject.device_id == device_id)),
+                    or_(ObjectRuntime.pending_manual_queued, ObjectRuntime.pending_feed_queued),
+                )
+                .values(
+                    pending_manual_value=None, pending_manual_queued=False,
+                    pending_feed_value=None, pending_feed_queued=False,
+                )
+            )
             session.commit()
 
     async def stop(self, device_id: int, *, remember: bool = False) -> None:
@@ -507,6 +521,16 @@ class EngineManager:
                 device.runtime.process_pid = None
                 device.runtime.process_error = None
                 device.runtime.resume_on_start = remember
+                _fold_pending_clock(device)
+                session.commit()
+
+    def _finish_stop_now(self, device_id: int) -> None:
+        with self.session_factory() as session:
+            device = session.get(Device, device_id)
+            if device is not None:
+                device.runtime.process_status = "stopped"
+                device.runtime.process_pid = None
+                device.runtime.process_error = None
                 _fold_pending_clock(device)
                 session.commit()
 
@@ -729,11 +753,12 @@ class EngineManager:
         self, device_id: int, *, missing_error: str, remember_missing: bool = False
     ) -> None:
         """One row that claims a live child this parent doesn't track: alive
-        and the same process -> track it; gone and "reinitializing" -> respawn
-        (it didn't crash, its parent did); gone and "running" or "starting"
-        with remember_missing -> stopped and remembered (a power-off: no clean
-        stop happened); gone otherwise -> crashed with `missing_error`. Caller
-        holds this device's lock."""
+        and the same process -> track it, unless it is a remembered one still
+        "stopping" (the resume task starts it); gone and "reinitializing" -> respawn
+        (it didn't crash, its parent did); gone and "stopping" -> stopped; gone
+        and "running" or "starting" with remember_missing -> stopped and
+        remembered (a power-off: no clean stop happened); gone otherwise ->
+        crashed with `missing_error`. Caller holds this device's lock."""
         if device_id in self.processes:
             return
         with self.session_factory() as session:
@@ -745,8 +770,13 @@ class EngineManager:
             status = device.runtime.process_status
             boot_id = device.runtime.process_boot_id
             since_boot = device.runtime.process_started_since_boot
+            remembered = device.runtime.resume_on_start
 
         if pid is not None and started_at is not None and _is_same_process(pid, started_at, boot_id, since_boot):
+            if status == "stopping" and remembered:
+                # The last server's shutdown stopped it to start it again now.
+                # Tracked, the resume task would skip it.
+                return
             self._unjudged.discard(device_id)
             self.processes[device_id] = _PsutilProcessHandle(pid)
             logger.info(
@@ -755,6 +785,11 @@ class EngineManager:
                 pid,
                 extra={"device_id": device_id},
             )
+            return
+        if status == "stopping":
+            # The parent died mid-stop. resume_on_start is the stop's to set,
+            # so it is left as the row has it.
+            await _save_off_loop(self._finish_stop_now, device_id)
             return
         if status == "starting" and pid is None and time.monotonic() < self._grace_until:
             if device_id not in self._unjudged:

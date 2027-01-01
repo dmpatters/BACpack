@@ -46,6 +46,12 @@ def _bad_request(problem: str) -> HTTPException:
     return HTTPException(status_code=400, detail=problem)
 
 
+def _refuse_if_login_changed(session, checked) -> None:
+    """Call under the write lock: the password was checked against `checked`."""
+    if login_store.get_login_state(session).epoch != checked.epoch:
+        raise HTTPException(status_code=409, detail="the login changed while this was saved; try again")
+
+
 async def _require_current_password(request: Request, password: Optional[str], action: str) -> None:
     """Checks the password under the same per-address lockout as the login
     page, so a session or key holder can't guess it without limit. A missing
@@ -130,6 +136,7 @@ async def update_login(body: LoginUpdate, request: Request, response: Response):
         revoked = []
         with session_factory() as session:
             lock_both_files(session)
+            _refuse_if_login_changed(session, state)
             if new_hash is not None:
                 login_store.set_login(session, username, new_hash)
                 _issue_session(request, response, session)
@@ -185,11 +192,12 @@ async def enable_login(body: EnableBody, request: Request, response: Response):
 async def disable_login(body: DisableBody, request: Request, response: Response):
     session_factory = request.app.state.session_factory
 
-    def mode():
+    def read():
         with session_factory() as session:
-            return login_store.get_login_state(session).mode
+            return login_store.get_login_state(session)
 
-    if await asyncio.to_thread(mode) != "login":
+    state = await asyncio.to_thread(read)
+    if state.mode != "login":
         raise HTTPException(status_code=409, detail="login is not turned on")
     if not request.app.state.own_names.allows(request.headers.get("host")):
         raise HTTPException(
@@ -202,6 +210,7 @@ async def disable_login(body: DisableBody, request: Request, response: Response)
     def save():
         with session_factory() as session:
             lock_both_files(session)
+            _refuse_if_login_changed(session, state)
             login_store.set_no_login(session)
             session.commit()
 

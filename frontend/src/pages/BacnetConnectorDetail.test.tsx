@@ -696,6 +696,20 @@ describe("BacnetConnectorDetail", () => {
     await openAdd("write");
     expectNamedControls(document.body);
   });
+
+  it("drops a failed save's message when another mapping is edited", async () => {
+    vi.mocked(connectorsApi.mappings.update).mockRejectedValue(new Error("boom"));
+    renderPage(undefined, [defaultReads[0], { ...defaultReads[0], id: 12, object_id: 2, remote_object_instance: 4 }]);
+    const user = userEvent.setup();
+    const reads = await screen.findByRole("table", { name: "Read mappings" });
+    await user.click(within(reads).getAllByRole("button", { name: "Edit" })[0]);
+    await user.click(screen.getByRole("button", { name: "Save read mapping" }));
+    await screen.findByText(/Couldn't save the mapping/);
+
+    await user.click(within(reads).getAllByRole("button", { name: "Edit" })[1]);
+
+    expect(screen.queryByText(/Couldn't save the mapping/)).not.toBeInTheDocument();
+  });
 });
 
 describe("BacnetConnectorDetail layout", () => {

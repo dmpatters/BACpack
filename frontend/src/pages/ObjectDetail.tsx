@@ -50,21 +50,22 @@ export default function ObjectDetail({
   const obj = objectId === null ? undefined : objects?.find((o) => o.id === objectId);
   const tabs = obj ? objectTabs(obj.object_type) : [];
   // Only when nothing loaded: a failed refetch (uvicorn restarting) keeps
-  // the cached object on screen, with any unsaved edits.
+  // the cached object on screen, with any unsaved edits; a 404 is not such a
+  // failure.
   const loadError = deviceError ?? objectsError;
   const failed = loadError && !(device && objects);
   const objectMissing = Boolean(device && objects && !obj);
   // The objects list 404s only when the device itself is gone.
-  const problem =
-    failed && isNotFound(loadError)
-      ? `Device ${deviceId} not found`
-      : failed
-        ? `Couldn't load object${idLabel}`
-        : objectMissing
-          ? `Object${idLabel} not found`
-          : null;
+  const gone = isNotFound(deviceError) || isNotFound(objectsError);
+  const problem = gone
+    ? `Device ${deviceId} not found`
+    : failed
+      ? `Couldn't load object${idLabel}`
+      : objectMissing
+        ? `Object${idLabel} not found`
+        : null;
   usePageTitle(...(problem ? [problem] : [obj?.name, tabs.find((t) => t.slug === tab)?.label, device?.name]));
-  if (problem && objectMissing && device) {
+  if (problem && !gone && objectMissing && device) {
     return (
       <EmptyState
         title={problem}
@@ -80,7 +81,7 @@ export default function ObjectDetail({
       <EmptyState
         title={problem}
         text={
-          failed && !isNotFound(loadError) ? errorMessage(loadError) : undefined
+          !gone && failed ? errorMessage(loadError) : undefined
         }
         backTo="/"
         backLabel="Back to devices"

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.2
+
+- Schedules: when the clocks go back, a schedule holds its value through the repeated hour.  Before, it undid each entry in that hour and applied it again, turning equipment off and on.
+- Schedules: a schedule follows a corrected host clock within a minute, and an entry between 02:00 and 02:59 no longer uses a full CPU core when the clocks go forward on Windows.
+- Alarming: when one fault replaces another, the new one asks for its own acknowledgment.  Before, it showed as already acknowledged.
+- COV: Active_COV_Subscriptions lists the subscriptions.  Before, it always read empty.
+- COV: a confirmed subscriber that has gone away is logged as one line a minute.  Before, each notification logged a traceback.
+- Trend Logs: a log stays readable after its schedule's value type changes.  A value the new type can't hold is sent as a real.
+- Trends: an infinite sample no longer stops a trend from loading.
+- Devices: a write still queued when a device stops is dropped at its next start.  Before, it was applied then.
+- Devices: a device whose Stop was cut off by a power cut shows as stopped.  Before, it could stay at "stopping" with its buttons disabled.
+- Connectors: a failing connector is never polled more often than its own interval.
+- Connectors: a header value that can't be sent, such as a token with a trailing newline, is no longer shown in the connector's error.
+- Connectors: deleting an HTTP mapping always releases its point.  Before, the last value could stay in place.
+- Connectors: the path picker opens when the source contains NaN or Infinity, and lists those fields as null.
+- Connectors: one mapping's save error no longer shows on the next mapping's form.
+- Login: a password change already under way can't undo `bacpack-admin reset-login`.
+- Login: the session-ended dialog closes when the login was turned off elsewhere.
+- Fault Injection: the panel for selected objects starts again when the selected types change.  Before, it could send a leftover exact value while showing Normal.
+- Fault Injection: a write the controller didn't answer is shown as not answered.  Before, it was shown as refused.
+- Client tab: a slow read or write answer no longer shows under the next object picked.
+- Object page: "Writable by clients" shows only on types where it has an effect.
+- Going back after a delete shows the not-found page.  Before, it showed the deleted item.
+- About: the update check shows its saved setting right after a restart.
+- Releases: the GitHub release page lists what changed.  Before, it had only a link comparing the code.
+
 ## 1.1.1
 
 - Alarming: a point goes into and out of fault at once, whatever its Time_Delay, and its alarm limits aren't evaluated while it is faulted.  Before, a value change inside the delay could leave a cleared fault raised again or drop a new one.

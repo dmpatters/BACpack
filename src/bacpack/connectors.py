@@ -8,6 +8,8 @@ import asyncio
 import http.cookiejar
 import json
 import logging
+import math
+import re
 import ssl
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +27,15 @@ logger = logging.getLogger(__name__)
 SCHEDULER_TICK_SECONDS = 1.0
 # Cap on exponential backoff for a connector whose host is unreachable.
 MAX_BACKOFF_SECONDS = 300.0
+
+
+def failed_poll_delay(interval: float, consecutive_failures: int) -> float:
+    """Seconds until a failed connector is polled again: doubling from the
+    interval up to MAX_BACKOFF_SECONDS, and never under the interval."""
+    # The exponent is capped: a long outage would make 2**failures a slow bignum.
+    return max(interval, min(interval * (2 ** min(consecutive_failures, 20)), MAX_BACKOFF_SECONDS))
+
+
 # Largest response body a poll or preview reads, so a streaming endpoint
 # can't grow memory without limit.
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -40,6 +51,19 @@ CERTIFICATE_HINT = (
     ": the server's certificate couldn't be verified; if this is a "
     "self-signed lab endpoint, turn off Verify TLS certificate"
 )
+
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+
+
+def _unsendable_header(headers: dict) -> str:
+    """Which header the HTTP library refused, by name: its own message quotes
+    the value, often a secret."""
+    for header, value in headers.items():
+        if not _HEADER_NAME.fullmatch(header):
+            return f"header name {header!r}"
+        if value != value.strip() or not value.isascii() or any(c in value for c in "\0\r\n\x0b\x0c"):
+            return f"header {header}"
+    return "a request header"
 
 
 class _NoCookies(http.cookiejar.CookiePolicy):
@@ -117,6 +141,9 @@ def flatten_json_fields(data: dict, *, _prefix: str = "") -> List[dict]:
         elif isinstance(value, list):
             fields.append({"path": path, "value": None, "is_array": True})
         else:
+            # Python parses NaN and Infinity; a JSON response can't carry them.
+            if isinstance(value, float) and not math.isfinite(value):
+                value = None
             fields.append({"path": path, "value": value, "is_array": False})
     return fields
 
@@ -369,6 +396,11 @@ class ConnectorPoller:
             if verify_tls and _is_certificate_failure(exc):
                 raise httpx.ConnectError(f"{exc}{CERTIFICATE_HINT}") from exc
             raise
+        except (httpx.LocalProtocolError, UnicodeEncodeError):
+            raise httpx.LocalProtocolError(
+                f"{_unsendable_header(request_headers)} can't be sent: check it for spaces at either end, "
+                "line breaks and non-ASCII characters"
+            ) from None
 
     async def _get(self, client, url, auth, headers: dict, response_format: str, timeout: float) -> Any:
         response = await self._send_following_redirects(client, url, auth, headers, timeout)
@@ -562,9 +594,7 @@ class ConnectorPoller:
             if not self._edited_since(connector_id, settings):
                 status.consecutive_failures += 1
             await self._relinquish_all(connector_id, mapping_rows)
-            # Cap the exponent too: a long outage would otherwise make
-            # 2**failures a slow bignum every poll.
-            backoff = min(interval * (2 ** min(status.consecutive_failures, 20)), MAX_BACKOFF_SECONDS)
+            backoff = failed_poll_delay(interval, status.consecutive_failures)
             self._set_due(connector_id, settings, loop.time() + backoff)
             return
 

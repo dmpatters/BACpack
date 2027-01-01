@@ -10,10 +10,10 @@ from bacpypes3.local.schedule import ScheduleObject as _LocalScheduleObjectBase
 from bacpypes3.basetypes import DeviceObjectPropertyReference, SpecialEvent
 from bacpypes3.constructeddata import AnyAtomic
 from bacpypes3.errors import PropertyError
-from bacpypes3.primitivedata import Null, ObjectIdentifier
+from bacpypes3.primitivedata import Null, ObjectIdentifier, Time
 
 from .. import bacpypes3_compat  # also applies the schedule swaps
-from .. import config_save, held_tasks, log_names, object_config
+from .. import config_save, device_clock, held_tasks, log_names, object_config, timeutil
 from ..bacnet import WritePropertyAllowlisted, internal_write, normalized_attr, typed_present_value
 from ..models import BacnetObject
 from .schedule_config import (
@@ -32,6 +32,11 @@ from .schedule_config import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The next-transition timer is a wall-clock difference: zero or less in the
+# hour a DST change skips (it would spin), and blind to a corrected host clock.
+_SHORTEST_TIMER_SECONDS = 1.0
+_LONGEST_TIMER_SECONDS = 60.0
 
 
 def _is_null(present_value) -> bool:
@@ -53,11 +58,19 @@ class ScheduleEvaluationHeld:
     the timer callback before it re-arms, so the schedule never evaluates
     again. Outside the period, hold the current value (no target writes to
     fight a sibling seasonal schedule) and look again at midnight.
-    `_in_effective_period` stays False until a successful evaluation."""
+    `_in_effective_period` stays False until a successful evaluation.
+
+    While the clocks repeat an hour in autumn, the schedule stays where it was
+    when they went back: following the wall clock would undo each entry in
+    that hour and apply it again, turning equipment off and on."""
 
     _in_effective_period = False
 
     def eval(self, edate, etime):
+        reached = device_clock.end_of_first_pass()
+        if reached is not None:
+            edate = timeutil.bacnet_date_fields(reached.year, reached.month, reached.day, reached.isoweekday())
+            etime = Time((reached.hour, reached.minute, reached.second, 99))
         result = self._eval_first_wins(edate, etime)
         self._in_effective_period = result is not None
         if result is None:
@@ -227,6 +240,7 @@ class WritingScheduleObject:
         before = self.presentValue
         was_in_effective_period = self._in_effective_period
         super().interpret_schedule()
+        bacpypes3_compat.clamp_pending_interpretation(self, _SHORTEST_TIMER_SECONDS, _LONGEST_TIMER_SECONDS)
         if not bacpypes3_compat.object_app(self) or not self._in_effective_period:
             return
         if self._local_targets_commanded and was_in_effective_period:

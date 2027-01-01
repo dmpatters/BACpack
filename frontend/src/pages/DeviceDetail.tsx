@@ -132,7 +132,7 @@ export default function DeviceDetail() {
     if (isLive) setRunError(null);
   }, [isLive]);
   const problem =
-    deviceId === null || (error && !device && isNotFound(error))
+    deviceId === null || isNotFound(error)
       ? `Device ${deviceIdParam} not found`
       : error && !device
         ? `Couldn't load device ${deviceIdParam}`

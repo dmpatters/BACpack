@@ -130,14 +130,18 @@ def _log_record_from_sample(sample: TrendSample, value_family: str) -> LogRecord
     if sample.kind == "time-change":
         # value holds the clock jump in seconds (trending.record_time_change).
         return LogRecord(timestamp=timestamp, logDatum=LogRecordLogDatum(timeChange=Real(sample.value)))
-    if value_family in BINARY_TYPES or value_family == "binary":
-        log_datum = LogRecordLogDatum(enumValue=int(sample.value))
-    elif value_family in MULTISTATE_TYPES or value_family == "multi-state":
-        log_datum = LogRecordLogDatum(unsignedValue=int(sample.value))
-    elif value_family == "boolean":
-        log_datum = LogRecordLogDatum(booleanValue=bool(sample.value))
+    value = sample.value
+    two_state = value in (0, 1)
+    # A sample recorded before the object's type changed may not fit: it goes
+    # out as a real rather than truncated.
+    if (value_family in BINARY_TYPES or value_family == "binary") and two_state:
+        log_datum = LogRecordLogDatum(enumValue=int(value))
+    elif (value_family in MULTISTATE_TYPES or value_family == "multi-state") and value >= 0 and float(value).is_integer():
+        log_datum = LogRecordLogDatum(unsignedValue=int(value))
+    elif value_family == "boolean" and two_state:
+        log_datum = LogRecordLogDatum(booleanValue=bool(value))
     else:
-        log_datum = LogRecordLogDatum(realValue=Real(sample.value))
+        log_datum = LogRecordLogDatum(realValue=Real(value))
     return LogRecord(timestamp=timestamp, logDatum=log_datum)
 
 

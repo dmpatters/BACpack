@@ -162,3 +162,41 @@ def test_python_datetime_ignores_an_unspecified_day_of_week():
 def test_python_datetime_refuses_a_wildcarded_field(date, time_):
     with pytest.raises(ValueError, match="wildcard"):
         timeutil.python_datetime(DateTime(date=Date(date), time=Time(time_)))
+
+
+# --- The hour a fall-back repeats ---
+# America/Los_Angeles on 2026-11-01: at 09:00 UTC, 02:00 PDT becomes 01:00 PST.
+_FALL_BACK = 1793523600
+
+
+def _los_angeles(moment: float):
+    import time
+
+    return time.gmtime(moment + (-7 * 3600 if moment < _FALL_BACK else -8 * 3600))
+
+
+@pytest.mark.parametrize("since", [0, 1, 1800, 3599])
+def test_the_second_pass_through_the_repeated_hour_gives_the_end_of_the_first(since):
+    end = timeutil.end_of_first_pass(_FALL_BACK + since, _los_angeles)
+    assert end == dt.datetime(2026, 11, 1, 1, 59, 59)
+
+
+@pytest.mark.parametrize("since", [-7200, -1800, -1, 3600, 7200, 86400])
+def test_any_other_time_is_not_a_second_pass(since):
+    assert timeutil.end_of_first_pass(_FALL_BACK + since, _los_angeles) is None
+
+
+def test_the_spring_change_repeats_nothing():
+    import time
+
+    def spring(moment):
+        return time.gmtime(moment + (-8 * 3600 if moment < _FALL_BACK else -7 * 3600))
+
+    assert all(timeutil.end_of_first_pass(_FALL_BACK + m * 60, spring) is None for m in range(-240, 240, 10))
+
+
+def test_a_time_the_host_cannot_convert_is_not_a_second_pass():
+    def refuses(moment):
+        raise OSError("Invalid argument")
+
+    assert timeutil.end_of_first_pass(0, refuses) is None

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ function renderPage(id: number | string) {
       </MemoryRouter>
     </QueryClientProvider>
   );
+  return client;
 }
 
 describe("ConnectorPage", () => {
@@ -52,5 +53,25 @@ describe("ConnectorPage", () => {
     renderPage("abc");
     expect(await screen.findByRole("heading", { name: "Connector abc not found" })).toBeInTheDocument();
     expect(connectorsApi.get).not.toHaveBeenCalled();
+  });
+
+  it("says the connector wasn't found when a refetch answers 404", async () => {
+    vi.mocked(connectorsApi.get)
+      .mockResolvedValueOnce({ id: 7, type: "bacnet" } as ConnectorDTO)
+      .mockRejectedValue(new ApiError("Connector 7 not found", 404));
+    const client = renderPage(7);
+    await screen.findByText("bacnet detail");
+    await act(() => client.refetchQueries());
+    expect(await screen.findByRole("heading", { name: "Connector 7 not found" })).toBeInTheDocument();
+  });
+
+  it("keeps the page when a refetch fails for another reason", async () => {
+    vi.mocked(connectorsApi.get)
+      .mockResolvedValueOnce({ id: 7, type: "bacnet" } as ConnectorDTO)
+      .mockRejectedValue(new Error("Failed to fetch"));
+    const client = renderPage(7);
+    await screen.findByText("bacnet detail");
+    await act(() => client.refetchQueries());
+    expect(screen.getByText("bacnet detail")).toBeInTheDocument();
   });
 });

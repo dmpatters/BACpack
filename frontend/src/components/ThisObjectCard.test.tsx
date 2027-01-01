@@ -63,6 +63,18 @@ describe("ThisObjectCard", () => {
     expect(row("General").value).toHaveTextContent("Writable by clients, °F");
   });
 
+  it("says nothing about writing on a type the setting doesn't reach", () => {
+    renderCard(obj({ object_type: "analog-input" }), "trending");
+    expect(row("General").value).toHaveTextContent("°F");
+    expect(row("General").value).not.toHaveTextContent(/Writable|Read only/);
+  });
+
+  it("shows the empty mark when there is nothing to say", () => {
+    renderCard(obj({ object_type: "notification-class", units: null }), "trending");
+    expect(row("General").value).not.toBeEmptyDOMElement();
+    expect(row("General").value).not.toHaveTextContent(/Writable|Read only/);
+  });
+
   it("links General to the object's page and the others to their tabs", () => {
     renderCard(obj(), "trending");
     expect(row("General").link).toHaveAttribute("href", "/devices/1/objects/5");

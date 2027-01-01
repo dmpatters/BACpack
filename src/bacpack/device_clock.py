@@ -58,6 +58,11 @@ def device_utc_now() -> dt.datetime:
     return timeutil.utc_from_timestamp(now())
 
 
+def end_of_first_pass() -> Optional[dt.datetime]:
+    """timeutil.end_of_first_pass at the device's current time."""
+    return timeutil.end_of_first_pass(now())
+
+
 def device_local_iso(stored: dt.datetime) -> str:
     """A stored device time (naive UTC, e.g. Device.last_restore_time) as
     host-local ISO 8601 with its offset -- the same form as clock_fields'

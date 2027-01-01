@@ -18,6 +18,7 @@ anywhere outside this module and device_clock.py.
 """
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import time as _time
 from typing import Optional
@@ -106,6 +107,35 @@ def host_utc_offsets_near(wall: dt.datetime, hours: int = 48) -> tuple[dt.timede
     except (OverflowError, OSError, ValueError):
         return -MAX_UTC_OFFSET, MAX_UTC_OFFSET
     return min(offsets), max(offsets)
+
+
+# Longer than any zone's fall-back, and far shorter than the gap between two changes.
+_FALL_BACK_SEARCH_SECONDS = 3 * 3600
+
+
+def end_of_first_pass(seconds: float, localtime=_time.localtime) -> Optional[dt.datetime]:
+    """When the clocks have gone back and host-local time is repeating itself
+    at POSIX time `seconds`, the last second shown before they did (naive
+    local). None at any other time, and where the platform can't convert."""
+
+    def utc_offset(moment: int) -> int:
+        return calendar.timegm(localtime(moment)) - moment
+
+    moment = int(seconds)
+    try:
+        earlier, offset = utc_offset(moment - _FALL_BACK_SEARCH_SECONDS), utc_offset(moment)
+        if earlier <= offset or utc_offset(moment - (earlier - offset)) != earlier:
+            return None
+        before, after = moment - (earlier - offset), moment
+        while after - before > 1:
+            middle = (before + after) // 2
+            if utc_offset(middle) == earlier:
+                before = middle
+            else:
+                after = middle
+        return dt.datetime(*localtime(before)[:6])
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 # --- BACnet Date/Time encoding -------------------------------------------

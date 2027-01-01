@@ -577,7 +577,12 @@ def fetch_samples(session_factory, object_id: int, *, limit: Optional[int] = Non
 
     return [
         # TrendSample.timestamp is naive UTC; iso_utc adds the +00:00 Date.parse() needs.
-        {"sequence": s.sequence, "timestamp": timeutil.iso_utc(s.timestamp), "value": s.value}
+        {
+            "sequence": s.sequence,
+            "timestamp": timeutil.iso_utc(s.timestamp),
+            # JSON has no infinity or NaN.
+            "value": s.value if math.isfinite(s.value) else None,
+        }
         for s in samples
     ]
 

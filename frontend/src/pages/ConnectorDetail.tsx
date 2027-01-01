@@ -67,6 +67,7 @@ export default function ConnectorDetail() {
   const endEdit = () => {
     setPanel(null);
     setEditId(null);
+    updateMapping.reset();
   };
   const [search, setSearch] = useState("");
   const { sort, toggle } = useSort<"object">();
@@ -365,6 +366,7 @@ export default function ConnectorDetail() {
                   <ClipCell value={readError} />
                   <RowActions
                     onEdit={() => {
+                      if (editId !== m.id) updateMapping.reset();
                       setEditId(m.id);
                       setPanel({ kind: "edit" });
                     }}

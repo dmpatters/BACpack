@@ -1,6 +1,8 @@
 """/api/settings/login and /api/settings/api-keys."""
 from __future__ import annotations
 
+import pytest
+
 from tests.web._helpers import LOGIN_PASSWORD, enable_login, session_cookie
 
 NEW_PASSWORD = "a different long password"
@@ -364,3 +366,35 @@ def test_enabling_the_login_keeps_the_keys_unless_asked(web_client):
     assert len(web_client.get("/api/settings/api-keys").json()) == 2
     web_client.cookies.clear()
     assert web_client.get("/api/devices", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "method, path, body",
+    [
+        ("put", "/api/settings/login", {"current_password": LOGIN_PASSWORD, "new_password": NEW_PASSWORD}),
+        ("post", "/api/settings/login/disable", {"current_password": LOGIN_PASSWORD}),
+    ],
+)
+def test_a_login_change_before_the_save_refuses_it(web_client, monkeypatch, method, path, body):
+    from bacpack import login_store
+    from bacpack.web.api import security_settings
+
+    _signed_in(web_client)
+    real = security_settings._require_current_password
+    stored = []
+
+    async def check_then_change(request, password, action):
+        await real(request, password, action)
+        with request.app.state.session_factory() as session:
+            stored.append(login_store.password_hash_of(session))
+            login_store.set_login(session, "admin", stored[0])
+            session.commit()
+
+    monkeypatch.setattr(security_settings, "_require_current_password", check_then_change)
+
+    r = getattr(web_client, method)(path, json=body)
+
+    assert r.status_code == 409 and "try again" in r.json()["detail"]
+    with web_client.app.state.session_factory() as session:
+        assert login_store.get_login_state(session).mode == "login"
+        assert login_store.password_hash_of(session) == stored[0]

@@ -40,6 +40,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Before the download: a checkout empties the folder.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: windows-bundle
@@ -48,5 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+          python3 scripts/release_notes.py "$GITHUB_REF_NAME" CHANGELOG.md > notes.md
+          # The changelog entry comes first, then the compare link GitHub generates.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes
           gh release upload "$GITHUB_REF_NAME" dist/BACpack-*-windows-x64.zip dist/BACpack-*-setup.exe --clobber

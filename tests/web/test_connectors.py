@@ -117,6 +117,18 @@ def test_preview_connector_returns_flattened_fields(web_client):
     }
 
 
+def test_preview_connector_gives_null_for_non_finite_numbers(web_client):
+    connector = _create_connector(web_client)
+    web_client.app.state.connector_poller._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b'{"a": NaN, "b": -Infinity, "c": 40}'))
+    )
+
+    r = web_client.post(f"/api/connectors/{connector['id']}/preview")
+
+    assert r.status_code == 200
+    assert [f["value"] for f in r.json()["fields"]] == [None, None, 40]
+
+
 def test_preview_connector_404_for_missing_connector(web_client):
     r = web_client.post("/api/connectors/999999/preview")
     assert r.status_code == 404

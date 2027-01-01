@@ -257,6 +257,28 @@ async def test_fault_to_fault_changes_the_reliability(session_factory):
     assert live.eventState.attr == "fault"
 
 
+async def test_fault_to_fault_leaves_to_fault_unacknowledged_again(session_factory):
+    object_id = _av(
+        session_factory,
+        _steps(("fault", 5, {"reliability": "no-sensor"}), ("fault", 5, {"reliability": "over-range"})),
+    )
+    app = await _app(session_factory)
+    live = _live(app)
+    clock = _Clock(1000.0)
+    runner = _runner(session_factory, app, clock)
+    _start(session_factory, runner, object_id)
+    await runner.tick()
+    await _settle()
+    assert list(live.ackedTransitions) == [1, 0, 1]
+    live.ackedTransitions = [True, True, True]  # an operator acknowledged the first fault
+    clock.t = 1005.0
+    await runner.tick()
+    await _settle()
+
+    assert live.reliability == Reliability.overRange
+    assert list(live.ackedTransitions) == [1, 0, 1]
+
+
 async def test_an_input_point_gets_present_value_written(session_factory):
     object_id = _add(
         session_factory,
